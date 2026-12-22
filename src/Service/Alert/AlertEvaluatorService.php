@@ -36,11 +36,11 @@ final class AlertEvaluatorService
                     $crossed = $alert->condition->isCrossedBy($alert->threshold, $price->median);
 
                     if (!$crossed) {
-                        $this->alerts->rearm($alert->id);
+                        $this->alerts->rearm($alert->id, $price->updatedAt);
                         continue;
                     }
 
-                    $token = $alert->fired ? null : $this->alerts->claimDelivery($alert->id);
+                    $token = $alert->fired ? null : $this->alerts->claimDelivery($alert->id, $price->updatedAt);
                     if (null !== $token) {
                         $claims[$alert->id] = $token;
                         $triggers[] = new AlertTrigger($alert, $price->median);

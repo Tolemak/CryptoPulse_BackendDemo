@@ -99,6 +99,30 @@ final class AlertEvaluatorServiceTest extends TestCase
         $redis->flushdb();
     }
 
+    public function testAnOlderPriceEvaluatedDuringADeliveryDoesNotVoidIt(): void
+    {
+        $redis = new Client($_ENV['REDIS_URL']);
+        $redis->flushdb();
+        $repo = new AlertRepository($redis);
+        $repo->save('a1', Pair::BTC_USD, AlertCondition::Above, 60000.0, 'https://example.test/hook', new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'));
+
+        $older = new AggregatedPrice(Pair::BTC_USD, 55000.0, [], new \DateTimeImmutable('-1 minute'));
+        $olderRun = new AlertEvaluatorService($repo, $this->createStub(WebhookNotifier::class), new NullLogger());
+        $notifier = $this->createStub(WebhookNotifier::class);
+        $notifier->method('notifyAll')->willReturnCallback(function () use ($olderRun, $older): array {
+            $olderRun->evaluate([$older]);
+
+            return ['a1' => true];
+        });
+
+        (new AlertEvaluatorService($repo, $notifier, new NullLogger()))->evaluate([$this->priceAt(65000.0)]);
+
+        self::assertTrue($repo->get('a1')->fired);
+        $olderRun->evaluate([$older]);
+        self::assertTrue($repo->get('a1')->fired);
+        $redis->flushdb();
+    }
+
     public function testDoesNotNotifyWhenAnotherRunAlreadyClaimedTheAlert(): void
     {
         $alert = $this->alert(AlertCondition::Above, 60000.0, fired: false);

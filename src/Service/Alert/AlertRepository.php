@@ -25,7 +25,7 @@ class AlertRepository
 
     private const string CLAIM_DELIVERY = <<<'LUA'
         if redis.call('HGET', KEYS[1], 'firedState') == '0' and redis.call('SET', KEYS[2], ARGV[1], 'NX', 'EX', ARGV[2]) then
-            redis.call('HSET', KEYS[1], 'claim', ARGV[1])
+            redis.call('HSET', KEYS[1], 'claim', ARGV[1], 'claimedPriceAt', ARGV[3])
             return 1
         end
         return 0
@@ -51,6 +51,10 @@ class AlertRepository
         LUA;
 
     private const string REARM = <<<'LUA'
+        local claimedPriceAt = redis.call('HGET', KEYS[1], 'claimedPriceAt')
+        if claimedPriceAt and tonumber(ARGV[1]) < tonumber(claimedPriceAt) then
+            return 0
+        end
         redis.call('HDEL', KEYS[1], 'claim')
         if redis.call('HGET', KEYS[1], 'firedState') == '1' then
             redis.call('HSET', KEYS[1], 'firedState', '0')
@@ -143,10 +147,10 @@ class AlertRepository
     /**
      * @return string|null the claim token, null when the alert is fired, gone or claimed
      */
-    public function claimDelivery(string $id): ?string
+    public function claimDelivery(string $id, \DateTimeImmutable $observedAt = new \DateTimeImmutable()): ?string
     {
         $token = bin2hex(random_bytes(16));
-        $claimed = 1 === (int) $this->redis->eval(self::CLAIM_DELIVERY, 2, self::hashKey($id), self::claimKey($id), $token, (string) $this->claimTtlSeconds);
+        $claimed = 1 === (int) $this->redis->eval(self::CLAIM_DELIVERY, 2, self::hashKey($id), self::claimKey($id), $token, (string) $this->claimTtlSeconds, $observedAt->format('U.u'));
 
         return $claimed ? $token : null;
     }
@@ -161,9 +165,9 @@ class AlertRepository
         $this->redis->eval(self::RELEASE_DELIVERY, 1, self::claimKey($id), $token);
     }
 
-    public function rearm(string $id): void
+    public function rearm(string $id, \DateTimeImmutable $observedAt = new \DateTimeImmutable()): void
     {
-        $this->redis->eval(self::REARM, 1, self::hashKey($id));
+        $this->redis->eval(self::REARM, 1, self::hashKey($id), $observedAt->format('U.u'));
     }
 
     /**
