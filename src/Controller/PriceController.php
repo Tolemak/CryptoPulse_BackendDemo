@@ -5,12 +5,13 @@ namespace App\Controller;
 use App\Dto\AggregatedPrice;
 use App\Dto\AthInfo;
 use App\Enum\Pair;
+use App\EventListener\DeferredPriceRefreshListener;
 use App\Service\Price\AthCacheService;
 use App\Service\Price\PriceCacheService;
-use App\Service\Price\PriceRefreshService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -20,7 +21,6 @@ final class PriceController extends AbstractController
     public function __construct(
         private readonly PriceCacheService $cache,
         private readonly AthCacheService $athCache,
-        private readonly PriceRefreshService $refresh,
         #[Autowire(service: 'limiter.manual_refresh')]
         private readonly RateLimiterFactory $refreshLimiter,
     ) {
@@ -58,10 +58,11 @@ final class PriceController extends AbstractController
 
     /**
      * Rate-limited globally (not per-IP): one real re-poll per 60s, shared
-     * across every caller.
+     * across every caller. Answers with the cached prices; the re-poll runs
+     * after the response, and Content-Length lets the client finish first.
      */
     #[Route('/refresh', name: 'prices_refresh', methods: ['POST'])]
-    public function refresh(): JsonResponse
+    public function refresh(Request $request): JsonResponse
     {
         $limit = $this->refreshLimiter->create()->consume();
 
@@ -72,15 +73,12 @@ final class PriceController extends AbstractController
             return $response;
         }
 
-        $refreshed = $this->refresh->refreshAll();
-        $athByPair = $this->athCache->readMany(array_values(array_map(fn (AggregatedPrice $price) => $price->pair, $refreshed)));
+        $request->attributes->set(DeferredPriceRefreshListener::REQUEST_ATTRIBUTE, true);
 
-        $prices = array_map(
-            fn (AggregatedPrice $price) => $this->withAth($price, $athByPair[$price->pair->value] ?? null),
-            $refreshed,
-        );
+        $response = $this->list();
+        $response->headers->set('Content-Length', (string) strlen((string) $response->getContent()));
 
-        return $this->json($this->sortByMarketCap($prices));
+        return $response;
     }
 
     /**

@@ -10,6 +10,12 @@ use Predis\ClientInterface;
 
 /**
  * Talks to Predis directly — this is the alert system of record, not a cache.
+ *
+ * A delivery is claimed under a token in a separate, expiring key and the
+ * alert only counts as fired once that delivery is confirmed. The hash keeps
+ * the latest token until then, so a confirmation is ignored after a newer
+ * claim or after the price has returned. The time limit has to exceed the
+ * slowest webhook round and stay under the poll cadence.
  */
 class AlertRepository
 {
@@ -17,16 +23,48 @@ class AlertRepository
 
     private const array REQUIRED_FIELDS = ['pair', 'condition', 'threshold', 'webhookUrl', 'createdAt', 'expiresAt', 'firedState'];
 
-    private const string SWAP_FIRED_STATE = <<<'LUA'
-        if redis.call('HGET', KEYS[1], 'firedState') == ARGV[1] then
-            redis.call('HSET', KEYS[1], 'firedState', ARGV[2])
+    private const string CLAIM_DELIVERY = <<<'LUA'
+        if redis.call('HGET', KEYS[1], 'firedState') == '0' and redis.call('SET', KEYS[2], ARGV[1], 'NX', 'EX', ARGV[2]) then
+            redis.call('HSET', KEYS[1], 'claim', ARGV[1], 'claimedPriceAt', ARGV[3])
             return 1
+        end
+        return 0
+        LUA;
+
+    private const string CONFIRM_DELIVERY = <<<'LUA'
+        if redis.call('GET', KEYS[2]) == ARGV[1] then
+            redis.call('DEL', KEYS[2])
+        end
+        if redis.call('HGET', KEYS[1], 'claim') ~= ARGV[1] then
+            return 0
+        end
+        redis.call('HDEL', KEYS[1], 'claim')
+        redis.call('HSET', KEYS[1], 'firedState', '1')
+        return 1
+        LUA;
+
+    private const string RELEASE_DELIVERY = <<<'LUA'
+        if redis.call('GET', KEYS[1]) == ARGV[1] then
+            return redis.call('DEL', KEYS[1])
+        end
+        return 0
+        LUA;
+
+    private const string REARM = <<<'LUA'
+        local claimedPriceAt = redis.call('HGET', KEYS[1], 'claimedPriceAt')
+        if claimedPriceAt and tonumber(ARGV[1]) < tonumber(claimedPriceAt) then
+            return 0
+        end
+        redis.call('HDEL', KEYS[1], 'claim')
+        if redis.call('HGET', KEYS[1], 'firedState') == '1' then
+            redis.call('HSET', KEYS[1], 'firedState', '0')
         end
         return 0
         LUA;
 
     public function __construct(
         private readonly ClientInterface $redis,
+        private readonly int $claimTtlSeconds = 3000,
     ) {
     }
 
@@ -100,28 +138,36 @@ class AlertRepository
         $alert = $this->get($id);
 
         $this->redis->multi();
-        $this->redis->del([self::hashKey($id)]);
+        $this->redis->del([self::hashKey($id), self::claimKey($id)]);
         $this->redis->srem(self::byPairKey($alert->pair), [$id]);
         $this->redis->zrem(self::EXPIRY_INDEX, $id);
         $this->redis->exec();
     }
 
     /**
-     * @return bool false when the alert is already fired or gone
+     * @return string|null the claim token, null when the alert is fired, gone or claimed
      */
-    public function claimFiring(string $id): bool
+    public function claimDelivery(string $id, \DateTimeImmutable $observedAt = new \DateTimeImmutable()): ?string
     {
-        return $this->swapFiredState($id, '0', '1');
+        $token = bin2hex(random_bytes(16));
+        $claimed = 1 === (int) $this->redis->eval(self::CLAIM_DELIVERY, 2, self::hashKey($id), self::claimKey($id), $token, (string) $this->claimTtlSeconds, $observedAt->format('U.u'));
+
+        return $claimed ? $token : null;
     }
 
-    public function rearm(string $id): void
+    public function confirmDelivery(string $id, string $token): void
     {
-        $this->swapFiredState($id, '1', '0');
+        $this->redis->eval(self::CONFIRM_DELIVERY, 2, self::hashKey($id), self::claimKey($id), $token);
     }
 
-    private function swapFiredState(string $id, string $from, string $to): bool
+    public function releaseDelivery(string $id, string $token): void
     {
-        return 1 === (int) $this->redis->eval(self::SWAP_FIRED_STATE, 1, self::hashKey($id), $from, $to);
+        $this->redis->eval(self::RELEASE_DELIVERY, 1, self::claimKey($id), $token);
+    }
+
+    public function rearm(string $id, \DateTimeImmutable $observedAt = new \DateTimeImmutable()): void
+    {
+        $this->redis->eval(self::REARM, 1, self::hashKey($id), $observedAt->format('U.u'));
     }
 
     /**
@@ -154,6 +200,11 @@ class AlertRepository
     private static function hashKey(string $id): string
     {
         return "alert:{$id}";
+    }
+
+    private static function claimKey(string $id): string
+    {
+        return "alert:claim:{$id}";
     }
 
     private static function byPairKey(Pair $pair): string

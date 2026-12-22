@@ -9,9 +9,9 @@ use Psr\Log\LoggerInterface;
 /**
  * Edge-triggered: notifies once when a condition first becomes true, then
  * resets silently when it crosses back — never re-fires while still crossed.
- * An alert is claimed before its webhook goes out and re-armed if delivery
- * fails, so overlapping runs cannot notify twice and a failure is retried
- * on the next poll.
+ * An alert is claimed before its webhook goes out, marked fired once it is
+ * delivered and released otherwise, so overlapping runs cannot notify twice
+ * and a failed or interrupted delivery is retried on a later poll.
  */
 final class AlertEvaluatorService
 {
@@ -27,28 +27,42 @@ final class AlertEvaluatorService
      */
     public function evaluate(array $prices): void
     {
-        $triggers = [];
-        foreach ($prices as $price) {
-            foreach ($this->alerts->findByPair($price->pair) as $alert) {
-                $crossed = $alert->condition->isCrossedBy($alert->threshold, $price->median);
+        $claims = [];
 
-                if ($crossed && !$alert->fired && $this->alerts->claimFiring($alert->id)) {
-                    $triggers[] = new AlertTrigger($alert, $price->median);
-                } elseif (!$crossed && $alert->fired) {
-                    $this->alerts->rearm($alert->id);
+        try {
+            $triggers = [];
+            foreach ($prices as $price) {
+                foreach ($this->alerts->findByPair($price->pair) as $alert) {
+                    $crossed = $alert->condition->isCrossedBy($alert->threshold, $price->median);
+
+                    if (!$crossed) {
+                        $this->alerts->rearm($alert->id, $price->updatedAt);
+                        continue;
+                    }
+
+                    $token = $alert->fired ? null : $this->alerts->claimDelivery($alert->id, $price->updatedAt);
+                    if (null !== $token) {
+                        $claims[$alert->id] = $token;
+                        $triggers[] = new AlertTrigger($alert, $price->median);
+                    }
                 }
             }
-        }
 
-        if ([] === $triggers) {
-            return;
-        }
+            if ([] === $triggers) {
+                return;
+            }
 
-        $this->logger->info('Alert conditions crossed, notifying.', ['count' => count($triggers)]);
+            $this->logger->info('Alert conditions crossed, notifying.', ['count' => count($triggers)]);
 
-        foreach ($this->notifier->notifyAll($triggers) as $alertId => $delivered) {
-            if (!$delivered) {
-                $this->alerts->rearm($alertId);
+            foreach ($this->notifier->notifyAll($triggers) as $alertId => $delivered) {
+                if ($delivered) {
+                    $this->alerts->confirmDelivery($alertId, $claims[$alertId]);
+                    unset($claims[$alertId]);
+                }
+            }
+        } finally {
+            foreach ($claims as $alertId => $token) {
+                $this->alerts->releaseDelivery($alertId, $token);
             }
         }
     }

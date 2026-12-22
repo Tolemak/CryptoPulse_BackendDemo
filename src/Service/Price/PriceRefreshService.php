@@ -18,7 +18,7 @@ final class PriceRefreshService
     }
 
     /**
-     * @return AggregatedPrice[]
+     * @return AggregatedPrice[] verified prices, or the still fresh cached ones while another refresh runs
      */
     public function refreshAll(): array
     {
@@ -26,10 +26,12 @@ final class PriceRefreshService
         if (!$lock->acquire()) {
             $this->logger->info('Refresh already in progress, returning current cache instead.');
 
-            return array_values(array_filter(array_map(
-                fn (Pair $pair) => $this->cache->read($pair),
-                Pair::cases(),
-            )));
+            $freshSince = time() - PriceCacheService::FRESH_SECONDS;
+
+            return array_values(array_filter(
+                $this->cache->readMany(Pair::cases()),
+                static fn (AggregatedPrice $price) => $price->updatedAt->getTimestamp() >= $freshSince,
+            ));
         }
 
         try {
@@ -38,7 +40,7 @@ final class PriceRefreshService
 
             foreach (Pair::cases() as $pair) {
                 if (!in_array($pair, $pairsWithAPrice, true)) {
-                    $this->logger->warning('No exchange returned a price, skipping.', ['pair' => $pair->value]);
+                    $this->logger->warning('Fewer than two exchanges returned a price, keeping the previous value.', ['pair' => $pair->value]);
                 }
             }
 

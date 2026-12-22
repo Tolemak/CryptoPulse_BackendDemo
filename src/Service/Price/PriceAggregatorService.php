@@ -10,6 +10,8 @@ use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 
 final class PriceAggregatorService
 {
+    private const int MIN_QUOTES = 2;
+
     /**
      * @param iterable<ExchangeClientInterface> $clients
      */
@@ -20,7 +22,7 @@ final class PriceAggregatorService
     }
 
     /**
-     * @return AggregatedPrice|null null only if every exchange failed
+     * @return AggregatedPrice|null null when fewer than two exchanges answered
      */
     public function aggregate(Pair $pair): ?AggregatedPrice
     {
@@ -36,7 +38,7 @@ final class PriceAggregatorService
      *
      * @param Pair[] $pairs
      *
-     * @return AggregatedPrice[] one per pair that got at least one quote, in no particular order
+     * @return AggregatedPrice[] one per pair quoted by at least two exchanges, in no particular order
      */
     public function aggregateAll(array $pairs): array
     {
@@ -63,7 +65,7 @@ final class PriceAggregatorService
         $results = [];
         foreach ($pairs as $pair) {
             $quotes = $quotesByPair[$pair->value];
-            if ([] === $quotes) {
+            if (count($quotes) < self::MIN_QUOTES) {
                 continue;
             }
 

@@ -11,6 +11,7 @@ use App\Service\Alert\AlertEvaluatorService;
 use App\Service\Alert\AlertRepository;
 use App\Service\Alert\WebhookNotifier;
 use PHPUnit\Framework\TestCase;
+use Predis\Client;
 use Psr\Log\NullLogger;
 
 final class AlertEvaluatorServiceTest extends TestCase
@@ -31,8 +32,9 @@ final class AlertEvaluatorServiceTest extends TestCase
 
         $repo = $this->createMock(AlertRepository::class);
         $repo->method('findByPair')->willReturn([$alert]);
-        $repo->expects(self::once())->method('claimFiring')->with('a1')->willReturn(true);
-        $repo->expects(self::never())->method('rearm');
+        $repo->expects(self::once())->method('claimDelivery')->with('a1')->willReturn('token');
+        $repo->expects(self::once())->method('confirmDelivery')->with('a1', 'token');
+        $repo->expects(self::never())->method('releaseDelivery');
 
         $notifier = $this->createMock(WebhookNotifier::class);
         $notifier->expects(self::once())->method('notifyAll')
@@ -42,19 +44,83 @@ final class AlertEvaluatorServiceTest extends TestCase
         (new AlertEvaluatorService($repo, $notifier, new NullLogger()))->evaluate([$this->priceAt(65000.0)]);
     }
 
-    public function testRearmsWhenDeliveryFailsSoTheNextPollRetries(): void
+    public function testReleasesTheClaimWhenDeliveryFailsSoTheNextPollRetries(): void
     {
         $alert = $this->alert(AlertCondition::Above, 60000.0, fired: false);
 
         $repo = $this->createMock(AlertRepository::class);
         $repo->method('findByPair')->willReturn([$alert]);
-        $repo->method('claimFiring')->willReturn(true);
-        $repo->expects(self::once())->method('rearm')->with('a1');
+        $repo->method('claimDelivery')->willReturn('token');
+        $repo->expects(self::once())->method('releaseDelivery')->with('a1', 'token');
+        $repo->expects(self::never())->method('confirmDelivery');
 
         $notifier = $this->createStub(WebhookNotifier::class);
         $notifier->method('notifyAll')->willReturn(['a1' => false]);
 
         (new AlertEvaluatorService($repo, $notifier, new NullLogger()))->evaluate([$this->priceAt(65000.0)]);
+    }
+
+    public function testReleasesTheClaimWhenSendingIsInterrupted(): void
+    {
+        $alert = $this->alert(AlertCondition::Above, 60000.0, fired: false);
+
+        $repo = $this->createMock(AlertRepository::class);
+        $repo->method('findByPair')->willReturn([$alert]);
+        $repo->method('claimDelivery')->willReturn('token');
+        $repo->expects(self::once())->method('releaseDelivery')->with('a1', 'token');
+        $repo->expects(self::never())->method('confirmDelivery');
+
+        $notifier = $this->createStub(WebhookNotifier::class);
+        $notifier->method('notifyAll')->willThrowException(new \RuntimeException('interrupted'));
+
+        $this->expectException(\RuntimeException::class);
+
+        (new AlertEvaluatorService($repo, $notifier, new NullLogger()))->evaluate([$this->priceAt(65000.0)]);
+    }
+
+    public function testAPriceReturningWhileTheWebhookIsInFlightLeavesTheAlertArmed(): void
+    {
+        $redis = new Client($_ENV['REDIS_URL']);
+        $redis->flushdb();
+        $repo = new AlertRepository($redis);
+        $repo->save('a1', Pair::BTC_USD, AlertCondition::Above, 60000.0, 'https://example.test/hook', new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'));
+
+        $secondRun = new AlertEvaluatorService($repo, $this->createStub(WebhookNotifier::class), new NullLogger());
+        $notifier = $this->createStub(WebhookNotifier::class);
+        $notifier->method('notifyAll')->willReturnCallback(function () use ($secondRun): array {
+            $secondRun->evaluate([$this->priceAt(55000.0)]);
+
+            return ['a1' => true];
+        });
+
+        (new AlertEvaluatorService($repo, $notifier, new NullLogger()))->evaluate([$this->priceAt(65000.0)]);
+
+        self::assertFalse($repo->get('a1')->fired);
+        $redis->flushdb();
+    }
+
+    public function testAnOlderPriceEvaluatedDuringADeliveryDoesNotVoidIt(): void
+    {
+        $redis = new Client($_ENV['REDIS_URL']);
+        $redis->flushdb();
+        $repo = new AlertRepository($redis);
+        $repo->save('a1', Pair::BTC_USD, AlertCondition::Above, 60000.0, 'https://example.test/hook', new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'));
+
+        $older = new AggregatedPrice(Pair::BTC_USD, 55000.0, [], new \DateTimeImmutable('-1 minute'));
+        $olderRun = new AlertEvaluatorService($repo, $this->createStub(WebhookNotifier::class), new NullLogger());
+        $notifier = $this->createStub(WebhookNotifier::class);
+        $notifier->method('notifyAll')->willReturnCallback(function () use ($olderRun, $older): array {
+            $olderRun->evaluate([$older]);
+
+            return ['a1' => true];
+        });
+
+        (new AlertEvaluatorService($repo, $notifier, new NullLogger()))->evaluate([$this->priceAt(65000.0)]);
+
+        self::assertTrue($repo->get('a1')->fired);
+        $olderRun->evaluate([$older]);
+        self::assertTrue($repo->get('a1')->fired);
+        $redis->flushdb();
     }
 
     public function testDoesNotNotifyWhenAnotherRunAlreadyClaimedTheAlert(): void
@@ -63,8 +129,9 @@ final class AlertEvaluatorServiceTest extends TestCase
 
         $repo = $this->createMock(AlertRepository::class);
         $repo->method('findByPair')->willReturn([$alert]);
-        $repo->method('claimFiring')->willReturn(false);
-        $repo->expects(self::never())->method('rearm');
+        $repo->method('claimDelivery')->willReturn(null);
+        $repo->expects(self::never())->method('confirmDelivery');
+        $repo->expects(self::never())->method('releaseDelivery');
 
         $notifier = $this->createMock(WebhookNotifier::class);
         $notifier->expects(self::never())->method('notifyAll');
@@ -78,8 +145,8 @@ final class AlertEvaluatorServiceTest extends TestCase
 
         $repo = $this->createMock(AlertRepository::class);
         $repo->method('findByPair')->willReturn([$alert]);
-        $repo->expects(self::never())->method('claimFiring');
-        $repo->expects(self::never())->method('rearm');
+        $repo->expects(self::never())->method('claimDelivery');
+        $repo->expects(self::once())->method('rearm')->with('a1');
 
         $notifier = $this->createMock(WebhookNotifier::class);
         $notifier->expects(self::never())->method('notifyAll');
@@ -93,7 +160,7 @@ final class AlertEvaluatorServiceTest extends TestCase
 
         $repo = $this->createMock(AlertRepository::class);
         $repo->method('findByPair')->willReturn([$alert]);
-        $repo->expects(self::never())->method('claimFiring');
+        $repo->expects(self::never())->method('claimDelivery');
         $repo->expects(self::never())->method('rearm');
 
         $notifier = $this->createMock(WebhookNotifier::class);
@@ -123,7 +190,7 @@ final class AlertEvaluatorServiceTest extends TestCase
 
         $repo = $this->createStub(AlertRepository::class);
         $repo->method('findByPair')->willReturnCallback(fn (Pair $pair) => Pair::BTC_USD === $pair ? [$btc] : [$eth]);
-        $repo->method('claimFiring')->willReturn(true);
+        $repo->method('claimDelivery')->willReturn('token');
 
         $notifier = $this->createMock(WebhookNotifier::class);
         $notifier->expects(self::once())->method('notifyAll')

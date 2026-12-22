@@ -12,6 +12,10 @@ use App\Service\Price\PriceCacheService;
 use App\Tests\Support\IsolatedRedis;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\TerminableInterface;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
 
 final class PriceControllerTest extends WebTestCase
@@ -161,6 +165,39 @@ final class PriceControllerTest extends WebTestCase
         self::assertTrue($client->getResponse()->headers->has('Retry-After'));
         $data = self::jsonBody($client);
         self::assertArrayHasKey('error', $data);
+    }
+
+    public function testRefreshAnswersFromTheCacheAndPollsAfterTheResponse(): void
+    {
+        $kernel = static::bootKernel();
+        $upstreamCalls = new \ArrayObject();
+        $exchanges = [
+            'binance.client' => '[{"symbol":"BTCUSDT","price":"70000"}]',
+            'kraken.client' => '{"error":[],"result":{"XXBTZUSD":{"c":["70002","1"]}}}',
+            'coinbase.client' => '{"data":[]}',
+        ];
+        foreach ($exchanges as $id => $body) {
+            static::getContainer()->set($id, new MockHttpClient(function () use ($upstreamCalls, $body) {
+                $upstreamCalls->append(true);
+
+                return new MockResponse($body);
+            }, 'https://exchange.test'));
+        }
+        $this->priceCache()->write(new AggregatedPrice(Pair::BTC_USD, 65000.0, [], new \DateTimeImmutable()));
+
+        $request = Request::create('/api/prices/refresh', 'POST');
+        $response = $kernel->handle($request);
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertCount(0, $upstreamCalls);
+        self::assertSame((string) strlen((string) $response->getContent()), $response->headers->get('Content-Length'));
+        self::assertStringContainsString('"median":65000', (string) $response->getContent());
+
+        self::assertInstanceOf(TerminableInterface::class, $kernel);
+        $kernel->terminate($request, $response);
+
+        self::assertNotCount(0, $upstreamCalls);
+        self::assertSame(70001.0, $this->priceCache()->read(Pair::BTC_USD)?->median);
     }
 
     private function priceCache(): PriceCacheService

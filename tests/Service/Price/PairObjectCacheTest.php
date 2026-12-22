@@ -34,10 +34,18 @@ final class PairObjectCacheTest extends TestCase
         self::assertSame(1000.0, $result['BTC_USD']->marketCap);
     }
 
+    public function testAPriceCachedBeforeTwoQuotesWereRequiredIsAMiss(): void
+    {
+        $pool = new ArrayAdapter();
+        $this->store($pool, 'price.aggregate.v1.BTC_USD', self::price(Pair::BTC_USD, 65000.0));
+
+        self::assertNull((new PriceCacheService($pool))->read(Pair::BTC_USD));
+    }
+
     public function testAnEntryOfTheWrongTypeIsAMiss(): void
     {
         $pool = new ArrayAdapter();
-        $this->store($pool, 'price.aggregate.v1.BTC_USD', new \stdClass());
+        $this->store($pool, 'price.aggregate.v2.BTC_USD', new \stdClass());
         $this->store($pool, 'price.ath.v1.BTC_USD', 'not an object');
 
         self::assertNull((new PriceCacheService($pool))->read(Pair::BTC_USD));
@@ -68,7 +76,7 @@ final class PairObjectCacheTest extends TestCase
             'pair' => Pair::BTC_USD,
             'price' => 65000.0,
         ]);
-        $this->store($pool, 'price.aggregate.v1.BTC_USD', new AggregatedPrice(Pair::BTC_USD, 65000.0, [$brokenQuote], new \DateTimeImmutable()));
+        $this->store($pool, 'price.aggregate.v2.BTC_USD', new AggregatedPrice(Pair::BTC_USD, 65000.0, [$brokenQuote], new \DateTimeImmutable()));
 
         self::assertNull((new PriceCacheService($pool))->read(Pair::BTC_USD));
     }
@@ -78,7 +86,7 @@ final class PairObjectCacheTest extends TestCase
         $pool = new ArrayAdapter();
         $cache = new PriceCacheService($pool);
         $cache->write(self::price(Pair::ETH_USD, 3200.0));
-        $this->store($pool, 'price.aggregate.v1.BTC_USD', new \stdClass());
+        $this->store($pool, 'price.aggregate.v2.BTC_USD', new \stdClass());
 
         self::assertSame(['ETH_USD'], array_keys($cache->readMany([Pair::BTC_USD, Pair::ETH_USD])));
     }
