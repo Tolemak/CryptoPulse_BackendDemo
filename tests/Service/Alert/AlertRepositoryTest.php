@@ -134,8 +134,9 @@ final class AlertRepositoryTest extends TestCase
         $this->save('alert-1', Pair::BTC_USD);
 
         $this->repository->releaseDelivery('alert-1', (string) $this->repository->claimDelivery('alert-1'));
+        $this->repository->confirmDelivery('alert-1', (string) $this->repository->claimDelivery('alert-1'));
 
-        self::assertNotNull($this->repository->claimDelivery('alert-1'));
+        self::assertTrue($this->repository->get('alert-1')->fired);
     }
 
     public function testAnAbandonedClaimExpires(): void
@@ -145,8 +146,9 @@ final class AlertRepositoryTest extends TestCase
         self::assertNotNull($repository->claimDelivery('alert-1'));
 
         usleep(1_200_000);
+        $repository->confirmDelivery('alert-1', (string) $repository->claimDelivery('alert-1'));
 
-        self::assertNotNull($repository->claimDelivery('alert-1'));
+        self::assertTrue($repository->get('alert-1')->fired);
     }
 
     public function testAnExpiredClaimCannotReleaseTheNewerOne(): void
