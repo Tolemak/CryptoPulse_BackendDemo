@@ -36,7 +36,7 @@ final class PollPricesCommandTest extends TestCase
         $alert = new AlertView('a1', Pair::BTC_USD, AlertCondition::Above, 100.0, 'https://example.test/hook', new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'), false);
         $repo = $this->createStub(AlertRepository::class);
         $repo->method('findByPair')->willReturnCallback(fn (Pair $pair) => Pair::BTC_USD === $pair ? [$alert] : []);
-        $repo->method('claimFiring')->willReturn(true);
+        $repo->method('claimDelivery')->willReturn('token');
 
         $notifier = $this->createMock(WebhookNotifier::class);
         $notifier->expects(self::once())->method('notifyAll')->willReturn(['a1' => true]);

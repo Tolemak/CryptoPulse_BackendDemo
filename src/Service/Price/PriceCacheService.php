@@ -8,12 +8,16 @@ use Psr\Cache\CacheItemPoolInterface;
 
 /**
  * Reads never trigger a recompute — a miss just means no poll has landed yet.
+ * A pair without a verified price keeps its previous entry, whose updatedAt
+ * shows the age, until the entry expires.
  */
 final class PriceCacheService
 {
-    private const int TTL_SECONDS = 3900;
+    public const int FRESH_SECONDS = 3900;
 
-    private const string SCHEMA_VERSION = 'v1';
+    private const int TTL_SECONDS = 21600;
+
+    private const string SCHEMA_VERSION = 'v2';
 
     /** @var PairObjectCache<AggregatedPrice> */
     private readonly PairObjectCache $store;

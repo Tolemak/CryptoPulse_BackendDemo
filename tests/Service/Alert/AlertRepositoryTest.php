@@ -110,29 +110,114 @@ final class AlertRepositoryTest extends TestCase
         self::assertSame(2, $this->repository->countActive($now));
     }
 
-    public function testClaimFiringSucceedsOnlyOnce(): void
+    public function testADeliveryIsClaimedByOneWorkerAtATimeAndIsNotYetFired(): void
     {
         $this->save('alert-1', Pair::BTC_USD);
 
-        self::assertTrue($this->repository->claimFiring('alert-1'));
-        self::assertFalse($this->repository->claimFiring('alert-1'));
+        self::assertNotNull($this->repository->claimDelivery('alert-1'));
+        self::assertNull($this->repository->claimDelivery('alert-1'));
+        self::assertFalse($this->repository->get('alert-1')->fired);
+    }
+
+    public function testAConfirmedDeliveryIsFiredAndCannotBeClaimedAgain(): void
+    {
+        $this->save('alert-1', Pair::BTC_USD);
+
+        $this->repository->confirmDelivery('alert-1', (string) $this->repository->claimDelivery('alert-1'));
+
         self::assertTrue($this->repository->get('alert-1')->fired);
+        self::assertNull($this->repository->claimDelivery('alert-1'));
+    }
+
+    public function testAReleasedDeliveryCanBeClaimedAgain(): void
+    {
+        $this->save('alert-1', Pair::BTC_USD);
+
+        $this->repository->releaseDelivery('alert-1', (string) $this->repository->claimDelivery('alert-1'));
+
+        self::assertNotNull($this->repository->claimDelivery('alert-1'));
+    }
+
+    public function testAnAbandonedClaimExpires(): void
+    {
+        $repository = new AlertRepository($this->redis, claimTtlSeconds: 1);
+        $this->save('alert-1', Pair::BTC_USD);
+        self::assertNotNull($repository->claimDelivery('alert-1'));
+
+        usleep(1_200_000);
+
+        self::assertNotNull($repository->claimDelivery('alert-1'));
+    }
+
+    public function testAnExpiredClaimCannotReleaseTheNewerOne(): void
+    {
+        $repository = new AlertRepository($this->redis, claimTtlSeconds: 1);
+        $this->save('alert-1', Pair::BTC_USD);
+        $first = (string) $repository->claimDelivery('alert-1');
+        usleep(1_200_000);
+        self::assertNotNull($this->repository->claimDelivery('alert-1'));
+
+        $repository->releaseDelivery('alert-1', $first);
+        $repository->confirmDelivery('alert-1', $first);
+
+        self::assertNull($this->repository->claimDelivery('alert-1'));
+        self::assertFalse($this->repository->get('alert-1')->fired);
+    }
+
+    public function testALateConfirmationStillCountsWhenNobodyElseClaimed(): void
+    {
+        $repository = new AlertRepository($this->redis, claimTtlSeconds: 1);
+        $this->save('alert-1', Pair::BTC_USD);
+        $token = (string) $repository->claimDelivery('alert-1');
+        usleep(1_200_000);
+
+        $repository->confirmDelivery('alert-1', $token);
+
+        self::assertTrue($repository->get('alert-1')->fired);
+    }
+
+    public function testAPriceReturningDuringADeliveryBeatsTheLaterConfirmation(): void
+    {
+        $this->save('alert-1', Pair::BTC_USD);
+        $token = (string) $this->repository->claimDelivery('alert-1');
+
+        $this->repository->rearm('alert-1');
+        self::assertNull($this->repository->claimDelivery('alert-1'));
+        $this->repository->confirmDelivery('alert-1', $token);
+
+        self::assertFalse($this->repository->get('alert-1')->fired);
+        self::assertNotNull($this->repository->claimDelivery('alert-1'));
+    }
+
+    public function testAConfirmationOlderThanALaterDeliveryIsIgnored(): void
+    {
+        $repository = new AlertRepository($this->redis, claimTtlSeconds: 1);
+        $this->save('alert-1', Pair::BTC_USD);
+        $first = (string) $repository->claimDelivery('alert-1');
+        usleep(1_200_000);
+        $this->repository->confirmDelivery('alert-1', (string) $this->repository->claimDelivery('alert-1'));
+        $this->repository->rearm('alert-1');
+
+        $repository->confirmDelivery('alert-1', $first);
+
+        self::assertFalse($this->repository->get('alert-1')->fired);
     }
 
     public function testRearmAllowsTheNextClaim(): void
     {
         $this->save('alert-1', Pair::BTC_USD);
-        $this->repository->claimFiring('alert-1');
+        $this->repository->confirmDelivery('alert-1', (string) $this->repository->claimDelivery('alert-1'));
 
         $this->repository->rearm('alert-1');
 
         self::assertFalse($this->repository->get('alert-1')->fired);
-        self::assertTrue($this->repository->claimFiring('alert-1'));
+        self::assertNotNull($this->repository->claimDelivery('alert-1'));
     }
 
-    public function testClaimAndRearmNeverRecreateAMissingAlert(): void
+    public function testDeliveryStateNeverRecreatesAMissingAlert(): void
     {
-        self::assertFalse($this->repository->claimFiring('gone'));
+        self::assertNull($this->repository->claimDelivery('gone'));
+        $this->repository->confirmDelivery('gone', 'token');
         $this->repository->rearm('gone');
 
         self::assertSame(0, $this->redis->exists('alert:gone'));

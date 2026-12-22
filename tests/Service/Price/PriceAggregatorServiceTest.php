@@ -105,13 +105,25 @@ final class PriceAggregatorServiceTest extends TestCase
         $aggregator = new PriceAggregatorService([
             new StubExchangeClient(Exchange::Binance, 100.0),
             new StubExchangeClient(Exchange::Kraken, null),
+            new StubExchangeClient(Exchange::Coinbase, 102.0),
         ]);
 
         $result = $aggregator->aggregate(Pair::BTC_USD);
 
         self::assertNotNull($result);
-        self::assertSame(100.0, $result->median);
-        self::assertCount(1, $result->breakdown);
+        self::assertSame(101.0, $result->median);
+        self::assertCount(2, $result->breakdown);
+    }
+
+    public function testASingleQuoteIsNotEnoughForAMedian(): void
+    {
+        $aggregator = new PriceAggregatorService([
+            new StubExchangeClient(Exchange::Binance, 100.0),
+            new StubExchangeClient(Exchange::Kraken, null),
+            new StubExchangeClient(Exchange::Coinbase, null),
+        ]);
+
+        self::assertNull($aggregator->aggregate(Pair::BTC_USD));
     }
 
     public function testNullWhenEveryExchangeFails(): void
@@ -130,7 +142,7 @@ final class PriceAggregatorServiceTest extends TestCase
             'BTC_USD' => 65000.0,
             'ETH_USD' => 3200.0,
         ]);
-        $aggregator = new PriceAggregatorService([$bulkClient]);
+        $aggregator = new PriceAggregatorService([$bulkClient, new StubExchangeClient(Exchange::Binance, 100.0)]);
 
         $results = $aggregator->aggregateAll([Pair::BTC_USD, Pair::ETH_USD]);
 
@@ -160,7 +172,7 @@ final class PriceAggregatorServiceTest extends TestCase
     public function testAggregateAllSkipsPairsNoClientReturnedAPriceFor(): void
     {
         $bulkClient = new StubBulkExchangeClient(Exchange::Coinbase, ['BTC_USD' => 65000.0]);
-        $aggregator = new PriceAggregatorService([$bulkClient]);
+        $aggregator = new PriceAggregatorService([$bulkClient, new StubBulkExchangeClient(Exchange::Kraken, ['BTC_USD' => 65000.0])]);
 
         $results = $aggregator->aggregateAll([Pair::BTC_USD, Pair::ETH_USD]);
 
