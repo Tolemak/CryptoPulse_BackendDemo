@@ -4,32 +4,35 @@
     "minimum-stability": "stable",
     "prefer-stable": true,
     "require": {
-        "php": ">=8.4",
+        "php": ">=8.6",
         "ext-ctype": "*",
         "ext-iconv": "*",
         "nelmio/cors-bundle": "^2.6",
         "predis/predis": "^3.7",
         "sentry/sentry-symfony": "^5.13",
-        "symfony/console": "8.1.*",
-        "symfony/dotenv": "8.1.*",
+        "symfony/console": "8.2.*",
+        "symfony/dotenv": "8.2.*",
         "symfony/flex": "^2",
-        "symfony/framework-bundle": "8.1.*",
-        "symfony/http-client": "8.1.*",
-        "symfony/lock": "8.1.*",
+        "symfony/framework-bundle": "8.2.*",
+        "symfony/http-client": "8.2.*",
+        "symfony/lock": "8.2.*",
         "symfony/monolog-bundle": "^4.1",
-        "symfony/property-access": "8.1.*",
-        "symfony/rate-limiter": "8.1.*",
+        "symfony/property-access": "8.2.*",
+        "symfony/rate-limiter": "8.2.*",
         "symfony/runtime": "8.2.*",
-        "symfony/serializer": "8.1.*",
-        "symfony/uid": "8.1.*",
-        "symfony/validator": "8.1.*",
-        "symfony/yaml": "8.1.*"
+        "symfony/serializer": "8.2.*",
+        "symfony/uid": "8.2.*",
+        "symfony/validator": "8.2.*",
+        "symfony/yaml": "8.2.*"
     },
     "config": {
         "allow-plugins": {
             "php-http/discovery": true,
             "symfony/flex": true,
             "symfony/runtime": true
+        },
+        "platform": {
+            "php": "8.6.0"
         },
         "sort-packages": true
     },
@@ -53,7 +56,9 @@
         "symfony/polyfill-php81": "*",
         "symfony/polyfill-php82": "*",
         "symfony/polyfill-php83": "*",
-        "symfony/polyfill-php84": "*"
+        "symfony/polyfill-php84": "*",
+        "symfony/polyfill-php85": "*",
+        "symfony/polyfill-php86": "*"
     },
     "scripts": {
         "auto-scripts": {
@@ -75,16 +80,16 @@
     "extra": {
         "symfony": {
             "allow-contrib": false,
-            "require": "8.1.*"
+            "require": "8.2.*"
         }
     },
     "require-dev": {
         "phpstan/phpstan": "^2.2",
         "phpstan/phpstan-phpunit": "^2.0",
-        "phpunit/phpunit": "^13.3",
-        "symfony/browser-kit": "8.1.*",
+        "phpunit/phpunit": "^13.5",
+        "symfony/browser-kit": "8.2.*",
         "symfony/css-selector": "8.2.*",
-        "symfony/phpunit-bridge": "^8.1",
-        "symfony/stopwatch": "8.1.*"
+        "symfony/phpunit-bridge": "^8.2",
+        "symfony/stopwatch": "8.2.*"
     }
 }
