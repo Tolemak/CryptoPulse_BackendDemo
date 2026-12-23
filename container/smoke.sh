@@ -23,6 +23,7 @@ flags=(
 
 docker run --rm "${flags[@]}" "$image" sh -c '
   php -m | grep -qx mbstring
+  php -m | grep -qx "Zend OPcache" || exit 1
   php -r "require \"vendor/autoload.php\";"
   test -r .env
   grep -qx APP_ENV=prod .env
@@ -38,9 +39,10 @@ docker run -d --name "$name" "${flags[@]}" "$image" >/dev/null
 
 probe='$c = stream_context_create(["http" => ["ignore_errors" => true, "timeout" => 5]]);
 $body = @file_get_contents("http://127.0.0.1:8080/api/health", false, $c);
-$head = implode("\n", $http_response_header ?? []);
+$headers = http_get_last_response_headers() ?? [];
+$head = implode("\n", $headers);
 $json = json_decode((string) $body, true);
-$status = (int) substr($http_response_header[0] ?? "000 000", 9, 3);
+$status = (int) substr($headers[0] ?? "000 000", 9, 3);
 echo in_array($status, [200, 503], true) && stripos($head, "Content-Type: application/json") !== false && is_array($json) && array_key_exists("ok", $json) ? "ok" : "fail";'
 
 result=fail

@@ -20,7 +20,7 @@ services:
         condition: service_healthy
 
   redis:
-    image: redis:7-alpine
+    image: redis:8.12.2-trixie@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71
     restart: unless-stopped
     mem_limit: 48m
     cpus: 0.5
@@ -39,6 +39,8 @@ services:
       retries: 5
     volumes:
       - redis-data:/data
+    tmpfs:
+      - /usr/local/lib/redis/modules
 
 volumes:
   redis-data:

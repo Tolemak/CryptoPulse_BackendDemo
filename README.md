@@ -15,7 +15,7 @@ docker compose exec web-server composer install
 docker compose exec web-server php bin/console app:poll-prices
 ```
 
-API on `http://localhost:40057`. Without Docker: PHP 8.4, Composer, local Redis, then `composer install` and `php -S 127.0.0.1:8000 -t public`.
+API on `http://localhost:40057`. Without Docker: PHP 8.6, Composer, local Redis 8.12, then `composer install` and `php -S 127.0.0.1:8000 -t public`.
 
 Production image: after the checks pass on `master`, CI builds the whole runtime in `container/Dockerfile.app` (Composer `vendor`, Apache on port 8080 as a non-root user), pushes it as `ghcr.io/tolemak/cryptopulse-app:<commit sha>` (and `:latest`) and attaches a signed build provenance attestation. The server pulls the image and verifies the attestation itself; CI never connects to it.
 
@@ -61,4 +61,5 @@ Some tests need a running Redis (`REDIS_URL` in `.env.test`).
 - The Docker image installs `libonig5` next to `libonig-dev` because `mbstring.so` links against it at runtime and apt would otherwise remove it as an orphan when `libonig-dev` is purged.
 - The runtime image has no Composer, tests or dev dependencies; opcache does not re-check timestamps, and Apache prefork is capped at 3 workers with a 64M PHP `memory_limit`, sized for a 1 GiB host. Its `HEALTHCHECK` hits `/robots.txt`, not `/api/health`, so a Redis outage does not mark the container unhealthy.
 - The compose file is for local use: Redis is capped at 24 MB (48 MB container limit) with `noeviction`, so alerts, the system of record, are never dropped silently; writes fail instead of evicting.
+- Compose hides the bundled Redis 8 modules, unused here, behind an empty `tmpfs` to save memory. Redis runs unmodified under AGPLv3.
 - PHPStan ignores the unused `Kernel::getAllowedEnvs()` report because Symfony calls it through `KernelTrait`.

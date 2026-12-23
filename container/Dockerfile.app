@@ -2,7 +2,7 @@ ARG BASE=cryptopulse-base
 
 FROM ${BASE} AS vendor
 RUN apt-get update && apt-get install -y --no-install-recommends unzip
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2.11.4@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e /usr/bin/composer /usr/bin/composer
 WORKDIR /src
 COPY composer.json composer.lock symfony.lock ./
 COPY src ./src

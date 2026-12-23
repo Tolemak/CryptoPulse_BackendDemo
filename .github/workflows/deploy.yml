@@ -18,19 +18,19 @@ concurrency:
 
 jobs:
   ci:
-    uses: Tolemak/.github/.github/workflows/php-ci.yml@b2d0751e30f19a20e966a927c4de3fd089edc83d # v2.0.1
+    uses: Tolemak/.github/.github/workflows/php-ci.yml@4d00466887a8b43aeb34f1cf54f3ccf394132d35 # v2.1.0
     with:
-      php-version: "8.4"
+      php-version: "8.6"
       extensions: ctype, iconv, mbstring
       cs-tool: none
-      redis-version: 7-alpine
+      redis-version: 8.12.2-trixie@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71
       env: APP_ENV=test
       coverage-artifact: coverage-php
 
   quality-gate:
     needs: [ci]
     if: ${{ !cancelled() }}
-    uses: Tolemak/.github/.github/workflows/quality-gate.yml@b2d0751e30f19a20e966a927c4de3fd089edc83d # v2.0.1
+    uses: Tolemak/.github/.github/workflows/quality-gate.yml@4d00466887a8b43aeb34f1cf54f3ccf394132d35 # v2.1.0
     with:
       needs: ${{ toJSON(needs) }}
 
