@@ -7,6 +7,7 @@ use App\Service\Alert\AlertRegistry;
 use App\Service\Alert\AlertRepository;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -26,15 +27,25 @@ final class AlertController extends AbstractController
         private readonly AlertRegistry $registry,
         #[Autowire(service: 'limiter.alert_create')]
         private readonly RateLimiterFactory $createLimiter,
+        #[Autowire(service: 'limiter.alert_create_month')]
+        private readonly RateLimiterFactory $createMonthLimiter,
     ) {
     }
 
     #[Route('', name: 'alerts_create', methods: ['POST'])]
     public function create(#[MapRequestPayload] CreateAlertRequest $payload, Request $request): JsonResponse
     {
-        $limit = $this->createLimiter->create($request->getClientIp() ?? 'unknown')->consume();
+        $clientIp = $request->getClientIp();
+        $network = null === $clientIp ? 'unknown' : IpUtils::anonymize($clientIp, 0, 8);
+
+        $limit = $this->createLimiter->create($network)->consume();
         if (!$limit->isAccepted()) {
             throw new TooManyRequestsHttpException(max(1, $limit->getRetryAfter()->getTimestamp() - time()), 'Too many alerts created from this address. Try again later.');
+        }
+
+        $monthlyLimit = $this->createMonthLimiter->create($network)->consume();
+        if (!$monthlyLimit->isAccepted()) {
+            throw new TooManyRequestsHttpException(max(1, $monthlyLimit->getRetryAfter()->getTimestamp() - time()), 'Too many alerts created from this address in the last 30 days. Try again later.');
         }
 
         assert($payload->pair !== null && $payload->condition !== null);

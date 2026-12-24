@@ -3,6 +3,7 @@
 namespace App\Tests\Controller;
 
 use App\Tests\Support\IsolatedRedis;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
@@ -84,6 +85,40 @@ final class AlertControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(201);
     }
 
+    public function testMonthlyLimitRefusesWhileTheHourlyOneStillAllows(): void
+    {
+        $client = static::createClient();
+        $this->consume('alert_create_month', '8.8.4.40', 19);
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '8.8.4.40']);
+        self::assertResponseStatusCodeSame(201);
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '8.8.4.40']);
+        self::assertResponseStatusCodeSame(429);
+        self::assertGreaterThan(3600, (int) $client->getResponse()->headers->get('Retry-After'));
+        self::assertSame('Too many alerts created from this address in the last 30 days. Try again later.', self::jsonBody($client)['error']);
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '8.8.4.41']);
+        self::assertResponseStatusCodeSame(201);
+    }
+
+    #[TestWith(['alert_create', 10])]
+    #[TestWith(['alert_create_month', 20])]
+    public function testIpv6AddressesOfOneNetworkShareTheAllowance(string $limiter, int $limit): void
+    {
+        $client = static::createClient();
+        $this->consume($limiter, '2001:4860:4860:1::', $limit - 1);
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4860:1::1']);
+        self::assertResponseStatusCodeSame(201);
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4860:1:a:b:c:d']);
+        self::assertResponseStatusCodeSame(429);
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4860:2::1']);
+        self::assertResponseStatusCodeSame(201);
+    }
+
     public function testGetAndDeleteRoundTrip(): void
     {
         $client = static::createClient();
@@ -115,6 +150,13 @@ final class AlertControllerTest extends WebTestCase
 
         self::assertResponseStatusCodeSame(404);
         self::assertArrayHasKey('error', self::jsonBody($client));
+    }
+
+    private function consume(string $name, string $key, int $tokens): void
+    {
+        $limiter = static::getContainer()->get('limiter.'.$name);
+        self::assertInstanceOf(RateLimiterFactory::class, $limiter);
+        self::assertTrue($limiter->create($key)->consume($tokens)->isAccepted());
     }
 
     /**
