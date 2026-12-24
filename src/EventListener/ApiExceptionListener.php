@@ -5,6 +5,7 @@ namespace App\EventListener;
 use App\Exception\AlertCapacityReachedException;
 use App\Exception\AlertNotFoundException;
 use App\Exception\PairNotFoundException;
+use App\Exception\VisitorAlertLimitReachedException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
@@ -49,6 +50,7 @@ final class ApiExceptionListener
         $status = match (true) {
             $exception instanceof PairNotFoundException => 400,
             $exception instanceof AlertNotFoundException => 404,
+            $exception instanceof VisitorAlertLimitReachedException => 429,
             $exception instanceof AlertCapacityReachedException => 503,
             $exception instanceof HttpExceptionInterface => $exception->getStatusCode(),
             default => 500,

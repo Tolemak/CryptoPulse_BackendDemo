@@ -83,7 +83,7 @@ final class AlertEvaluatorServiceTest extends TestCase
         $redis = new Client($_ENV['REDIS_URL']);
         $redis->flushdb();
         $repo = new AlertRepository($redis);
-        $repo->save('a1', Pair::BTC_USD, AlertCondition::Above, 60000.0, 'https://example.test/hook', new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'));
+        $repo->save('a1', Pair::BTC_USD, AlertCondition::Above, 60000.0, 'https://example.test/hook', new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'), '8.8.4.40');
 
         $secondRun = new AlertEvaluatorService($repo, $this->createStub(WebhookNotifier::class), new NullLogger());
         $notifier = $this->createStub(WebhookNotifier::class);
@@ -104,7 +104,7 @@ final class AlertEvaluatorServiceTest extends TestCase
         $redis = new Client($_ENV['REDIS_URL']);
         $redis->flushdb();
         $repo = new AlertRepository($redis);
-        $repo->save('a1', Pair::BTC_USD, AlertCondition::Above, 60000.0, 'https://example.test/hook', new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'));
+        $repo->save('a1', Pair::BTC_USD, AlertCondition::Above, 60000.0, 'https://example.test/hook', new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'), '8.8.4.40');
 
         $older = new AggregatedPrice(Pair::BTC_USD, 55000.0, [], new \DateTimeImmutable('-1 minute'));
         $olderRun = new AlertEvaluatorService($repo, $this->createStub(WebhookNotifier::class), new NullLogger());

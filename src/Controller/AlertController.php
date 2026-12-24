@@ -27,8 +27,6 @@ final class AlertController extends AbstractController
         private readonly AlertRegistry $registry,
         #[Autowire(service: 'limiter.alert_create')]
         private readonly RateLimiterFactory $createLimiter,
-        #[Autowire(service: 'limiter.alert_create_month')]
-        private readonly RateLimiterFactory $createMonthLimiter,
     ) {
     }
 
@@ -36,22 +34,17 @@ final class AlertController extends AbstractController
     public function create(#[MapRequestPayload] CreateAlertRequest $payload, Request $request): JsonResponse
     {
         $clientIp = $request->getClientIp();
-        $network = null === $clientIp ? 'unknown' : IpUtils::anonymize($clientIp, 0, 8);
+        $visitor = null === $clientIp ? 'unknown' : IpUtils::anonymize($clientIp, 0, 8);
 
-        $limit = $this->createLimiter->create($network)->consume();
+        $limit = $this->createLimiter->create($visitor)->consume();
         if (!$limit->isAccepted()) {
             throw new TooManyRequestsHttpException(max(1, $limit->getRetryAfter()->getTimestamp() - time()), 'Too many alerts created from this address. Try again later.');
-        }
-
-        $monthlyLimit = $this->createMonthLimiter->create($network)->consume();
-        if (!$monthlyLimit->isAccepted()) {
-            throw new TooManyRequestsHttpException(max(1, $monthlyLimit->getRetryAfter()->getTimestamp() - time()), 'Too many alerts created from this address in the last 30 days. Try again later.');
         }
 
         assert($payload->pair !== null && $payload->condition !== null);
         assert($payload->threshold !== null && $payload->webhookUrl !== null);
 
-        return $this->json($this->registry->register($payload->pair, $payload->condition, $payload->threshold, $payload->webhookUrl), 201);
+        return $this->json($this->registry->register($payload->pair, $payload->condition, $payload->threshold, $payload->webhookUrl, $visitor), 201);
     }
 
     #[Route('/{id}', name: 'alerts_show', requirements: ['id' => Requirement::UUID], methods: ['GET'])]

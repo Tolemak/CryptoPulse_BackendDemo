@@ -30,11 +30,6 @@ framework:
             limit: 10
             interval: '1 hour'
             storage_service: app.rate_limiter.storage
-        alert_create_month:
-            policy: 'sliding_window'
-            limit: 20
-            interval: '30 days'
-            storage_service: app.rate_limiter.storage
         manual_refresh:
             policy: 'fixed_window'
             limit: 1

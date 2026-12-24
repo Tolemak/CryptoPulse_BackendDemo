@@ -33,7 +33,7 @@ final class AlertRepositoryTest extends TestCase
     {
         $createdAt = new \DateTimeImmutable('2026-01-01T00:00:00+00:00');
         $expiresAt = new \DateTimeImmutable('+30 days');
-        $this->repository->save('alert-1', Pair::BTC_USD, AlertCondition::Above, 60000.0, 'https://example.test/hook', $createdAt, $expiresAt);
+        $this->repository->save('alert-1', Pair::BTC_USD, AlertCondition::Above, 60000.0, 'https://example.test/hook', $createdAt, $expiresAt, '8.8.4.40');
 
         $alert = $this->repository->find('alert-1');
 
@@ -234,12 +234,51 @@ final class AlertRepositoryTest extends TestCase
         self::assertNull($this->repository->find('alert-1'));
         self::assertSame([], $this->repository->findByPair(Pair::BTC_USD));
         self::assertSame(0, $this->repository->countActive(new \DateTimeImmutable()));
+        self::assertSame(0, $this->redis->exists(self::visitorKey('8.8.4.40')));
     }
 
-    private function save(string $id, Pair $pair, ?\DateTimeImmutable $expiresAt = null): void
+    public function testVisitorCountDropsExpiredIdsAndIgnoresOtherVisitors(): void
     {
         $now = new \DateTimeImmutable();
-        $this->repository->save($id, $pair, AlertCondition::Above, 60000.0, 'https://example.test/hook', $now, $expiresAt ?? $now->modify('+1 day'));
+        $this->save('short', Pair::BTC_USD, $now->modify('+1 hour'));
+        $this->save('long', Pair::ETH_USD, $now->modify('+1 day'));
+        $this->save('other', Pair::BTC_USD, $now->modify('+1 day'), '8.8.4.41');
+
+        self::assertSame(2, $this->repository->countActiveByVisitor('8.8.4.40', $now));
+        self::assertSame(1, $this->repository->countActiveByVisitor('8.8.4.40', $now->modify('+2 hours')));
+        self::assertSame(['long'], $this->redis->zrange(self::visitorKey('8.8.4.40'), 0, -1));
+    }
+
+    public function testTheVisitorSetExpiresWithItsNewestAlert(): void
+    {
+        $this->save('alert-1', Pair::BTC_USD, new \DateTimeImmutable('+1 hour'));
+        $this->save('alert-2', Pair::BTC_USD, new \DateTimeImmutable('+2 hours'));
+
+        self::assertEqualsWithDelta(7200, $this->redis->ttl(self::visitorKey('8.8.4.40')), 5);
+    }
+
+    public function testAnAlertSavedWithoutAVisitorLoadsAndCanBeDeleted(): void
+    {
+        $this->save('old', Pair::BTC_USD);
+        $this->redis->hdel('alert:old', ['visitorHash']);
+        $this->redis->del([self::visitorKey('8.8.4.40')]);
+
+        self::assertSame('old', $this->repository->get('old')->id);
+        $this->repository->delete('old');
+
+        self::assertNull($this->repository->find('old'));
+        self::assertSame(0, $this->repository->countActive(new \DateTimeImmutable()));
+    }
+
+    private function save(string $id, Pair $pair, ?\DateTimeImmutable $expiresAt = null, string $visitor = '8.8.4.40'): void
+    {
+        $now = new \DateTimeImmutable();
+        $this->repository->save($id, $pair, AlertCondition::Above, 60000.0, 'https://example.test/hook', $now, $expiresAt ?? $now->modify('+1 day'), $visitor);
+    }
+
+    private static function visitorKey(string $visitor): string
+    {
+        return 'alerts:by_visitor:'.hash('sha256', $visitor);
     }
 
     /**
