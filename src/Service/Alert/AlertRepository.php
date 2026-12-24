@@ -68,8 +68,10 @@ class AlertRepository
     ) {
     }
 
-    public function save(string $id, Pair $pair, AlertCondition $condition, float $threshold, string $webhookUrl, \DateTimeImmutable $createdAt, \DateTimeImmutable $expiresAt): void
+    public function save(string $id, Pair $pair, AlertCondition $condition, float $threshold, string $webhookUrl, \DateTimeImmutable $createdAt, \DateTimeImmutable $expiresAt, string $visitor): void
     {
+        $visitorHash = hash('sha256', $visitor);
+
         $this->redis->multi();
         $this->redis->hmset(self::hashKey($id), [
             'pair' => $pair->value,
@@ -79,10 +81,13 @@ class AlertRepository
             'createdAt' => $createdAt->format(DATE_ATOM),
             'expiresAt' => $expiresAt->format(DATE_ATOM),
             'firedState' => '0',
+            'visitorHash' => $visitorHash,
         ]);
         $this->redis->expireat(self::hashKey($id), $expiresAt->getTimestamp());
         $this->redis->sadd(self::byPairKey($pair), [$id]);
         $this->redis->zadd(self::EXPIRY_INDEX, [$id => $expiresAt->getTimestamp()]);
+        $this->redis->zadd(self::byVisitorKey($visitorHash), [$id => $expiresAt->getTimestamp()]);
+        $this->redis->expireat(self::byVisitorKey($visitorHash), $expiresAt->getTimestamp());
         $this->redis->exec();
     }
 
@@ -133,14 +138,26 @@ class AlertRepository
         return $this->redis->zcard(self::EXPIRY_INDEX);
     }
 
+    public function countActiveByVisitor(string $visitor, \DateTimeImmutable $now): int
+    {
+        $key = self::byVisitorKey(hash('sha256', $visitor));
+        $this->redis->zremrangebyscore($key, '-inf', $now->getTimestamp());
+
+        return $this->redis->zcard($key);
+    }
+
     public function delete(string $id): void
     {
         $alert = $this->get($id);
+        $visitorHash = $this->redis->hget(self::hashKey($id), 'visitorHash');
 
         $this->redis->multi();
         $this->redis->del([self::hashKey($id), self::claimKey($id)]);
         $this->redis->srem(self::byPairKey($alert->pair), [$id]);
         $this->redis->zrem(self::EXPIRY_INDEX, $id);
+        if (null !== $visitorHash) {
+            $this->redis->zrem(self::byVisitorKey($visitorHash), $id);
+        }
         $this->redis->exec();
     }
 
@@ -210,5 +227,10 @@ class AlertRepository
     private static function byPairKey(Pair $pair): string
     {
         return "alerts:by_pair:{$pair->value}";
+    }
+
+    private static function byVisitorKey(string $visitorHash): string
+    {
+        return "alerts:by_visitor:{$visitorHash}";
     }
 }

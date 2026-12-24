@@ -7,6 +7,7 @@ use App\Service\Alert\AlertRegistry;
 use App\Service\Alert\AlertRepository;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -32,7 +33,10 @@ final class AlertController extends AbstractController
     #[Route('', name: 'alerts_create', methods: ['POST'])]
     public function create(#[MapRequestPayload] CreateAlertRequest $payload, Request $request): JsonResponse
     {
-        $limit = $this->createLimiter->create($request->getClientIp() ?? 'unknown')->consume();
+        $clientIp = $request->getClientIp();
+        $visitor = null === $clientIp ? 'unknown' : IpUtils::anonymize($clientIp, 0, 8);
+
+        $limit = $this->createLimiter->create($visitor)->consume();
         if (!$limit->isAccepted()) {
             throw new TooManyRequestsHttpException(max(1, $limit->getRetryAfter()->getTimestamp() - time()), 'Too many alerts created from this address. Try again later.');
         }
@@ -40,7 +44,7 @@ final class AlertController extends AbstractController
         assert($payload->pair !== null && $payload->condition !== null);
         assert($payload->threshold !== null && $payload->webhookUrl !== null);
 
-        return $this->json($this->registry->register($payload->pair, $payload->condition, $payload->threshold, $payload->webhookUrl), 201);
+        return $this->json($this->registry->register($payload->pair, $payload->condition, $payload->threshold, $payload->webhookUrl, $visitor), 201);
     }
 
     #[Route('/{id}', name: 'alerts_show', requirements: ['id' => Requirement::UUID], methods: ['GET'])]

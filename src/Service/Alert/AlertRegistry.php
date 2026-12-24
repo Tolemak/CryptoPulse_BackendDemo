@@ -6,6 +6,7 @@ use App\Dto\AlertView;
 use App\Enum\AlertCondition;
 use App\Enum\Pair;
 use App\Exception\AlertCapacityReachedException;
+use App\Exception\VisitorAlertLimitReachedException;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -18,18 +19,22 @@ final class AlertRegistry
         private readonly AlertRepository $alerts,
         private readonly int $maxActive = 500,
         private readonly int $ttlDays = 30,
+        private readonly int $maxActivePerVisitor = 20,
     ) {
     }
 
-    public function register(Pair $pair, AlertCondition $condition, float $threshold, string $webhookUrl): AlertView
+    public function register(Pair $pair, AlertCondition $condition, float $threshold, string $webhookUrl, string $visitor): AlertView
     {
         $now = new \DateTimeImmutable();
         if ($this->alerts->countActive($now) >= $this->maxActive) {
             throw new AlertCapacityReachedException();
         }
+        if ($this->alerts->countActiveByVisitor($visitor, $now) >= $this->maxActivePerVisitor) {
+            throw new VisitorAlertLimitReachedException($this->maxActivePerVisitor);
+        }
 
         $id = Uuid::v7()->toRfc4122();
-        $this->alerts->save($id, $pair, $condition, $threshold, $webhookUrl, $now, $now->modify("+{$this->ttlDays} days"));
+        $this->alerts->save($id, $pair, $condition, $threshold, $webhookUrl, $now, $now->modify("+{$this->ttlDays} days"), $visitor);
 
         return $this->alerts->get($id);
     }

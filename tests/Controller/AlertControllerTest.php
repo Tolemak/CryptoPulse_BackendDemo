@@ -2,7 +2,11 @@
 
 namespace App\Tests\Controller;
 
+use App\Enum\AlertCondition;
+use App\Enum\Pair;
+use App\Service\Alert\AlertRepository;
 use App\Tests\Support\IsolatedRedis;
+use Predis\Client;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
@@ -84,6 +88,62 @@ final class AlertControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(201);
     }
 
+    public function testVisitorCapRefusesWithoutRetryAfterAndDeletingFreesAPlace(): void
+    {
+        $client = static::createClient();
+        $this->storeAlerts('8.8.4.40', 19);
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '8.8.4.40']);
+        self::assertResponseStatusCodeSame(201);
+        $id = self::jsonBody($client)['id'];
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '8.8.4.40']);
+        self::assertResponseStatusCodeSame(429);
+        self::assertFalse($client->getResponse()->headers->has('Retry-After'));
+        self::assertSame(['error' => 'This address already has 20 active alerts. Delete one or wait until one expires.'], self::jsonBody($client));
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '8.8.4.41']);
+        self::assertResponseStatusCodeSame(201);
+
+        $client->request('DELETE', "/api/alerts/{$id}");
+        self::assertResponseStatusCodeSame(204);
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '8.8.4.40']);
+        self::assertResponseStatusCodeSame(201);
+    }
+
+    public function testIpv6AddressesOfOneNetworkShareTheHourlyAllowance(): void
+    {
+        $client = static::createClient();
+        $limiter = static::getContainer()->get('limiter.alert_create');
+        self::assertInstanceOf(RateLimiterFactory::class, $limiter);
+        $limiter->create('2001:4860:4860:1::')->consume(9);
+
+        $this->assertNetworkSharesTheLastPlace($client, 'Too many alerts created from this address. Try again later.');
+    }
+
+    public function testIpv6AddressesOfOneNetworkShareTheVisitorCap(): void
+    {
+        $client = static::createClient();
+        $this->storeAlerts('2001:4860:4860:1::', 19);
+
+        $this->assertNetworkSharesTheLastPlace($client, 'This address already has 20 active alerts. Delete one or wait until one expires.');
+    }
+
+    public function testResponsesDoNotExposeTheVisitor(): void
+    {
+        $client = static::createClient();
+        $fields = ['id', 'pair', 'condition', 'threshold', 'webhookUrl', 'createdAt', 'expiresAt', 'fired'];
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '8.8.4.40']);
+        $created = self::jsonBody($client);
+        self::assertSame($fields, array_keys($created));
+
+        $client->request('GET', "/api/alerts/{$created['id']}");
+        self::assertSame($fields, array_keys(self::jsonBody($client)));
+        self::assertStringNotContainsString(hash('sha256', '8.8.4.40'), (string) $client->getResponse()->getContent());
+    }
+
     public function testGetAndDeleteRoundTrip(): void
     {
         $client = static::createClient();
@@ -115,6 +175,27 @@ final class AlertControllerTest extends WebTestCase
 
         self::assertResponseStatusCodeSame(404);
         self::assertArrayHasKey('error', self::jsonBody($client));
+    }
+
+    private function assertNetworkSharesTheLastPlace(KernelBrowser $client, string $refusal): void
+    {
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4860:1::1']);
+        self::assertResponseStatusCodeSame(201);
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4860:1:a:b:c:d']);
+        self::assertResponseStatusCodeSame(429);
+        self::assertSame($refusal, self::jsonBody($client)['error']);
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4860:2::1']);
+        self::assertResponseStatusCodeSame(201);
+    }
+
+    private function storeAlerts(string $visitor, int $count): void
+    {
+        $repository = new AlertRepository(new Client($_ENV['REDIS_URL']));
+        for ($i = 0; $i < $count; ++$i) {
+            $repository->save("stored-{$i}", Pair::BTC_USD, AlertCondition::Above, 60000.0, 'https://example.test/hook', new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'), $visitor);
+        }
     }
 
     /**
