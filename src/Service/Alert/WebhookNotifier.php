@@ -105,7 +105,7 @@ class WebhookNotifier
             'condition' => $trigger->alert->condition->value,
             'threshold' => $trigger->alert->threshold,
             'price' => $trigger->price,
-            'firedAt' => (new \DateTimeImmutable())->format(DATE_ATOM),
+            'firedAt' => $trigger->firedAt->format(DATE_ATOM),
         ];
     }
 }

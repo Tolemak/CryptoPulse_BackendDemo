@@ -9,6 +9,7 @@ use App\Enum\Pair;
 use App\Service\Alert\WebhookNotifier;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
+use Symfony\Bridge\PhpUnit\Attribute\TimeSensitive;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -65,7 +66,7 @@ final class WebhookNotifierTest extends KernelTestCase
             self::assertSame('POST', $method);
             self::assertSame('https://example.test/hook', $url);
             $body = json_decode($options['body'], true, 512, JSON_THROW_ON_ERROR);
-            self::assertSame(['alertId' => 'a1', 'pair' => 'BTC_USD', 'condition' => 'above', 'threshold' => 60000.0, 'price' => 65000.5], array_diff_key($body, ['firedAt' => true]));
+            self::assertSame(['alertId' => 'a1', 'pair' => 'BTC_USD', 'condition' => 'above', 'threshold' => 60000.0, 'price' => 65000.5, 'firedAt' => '2026-01-02T03:04:05+00:00'], $body);
 
             return new MockResponse('', ['http_code' => 204]);
         });
@@ -82,6 +83,27 @@ final class WebhookNotifierTest extends KernelTestCase
 
         self::assertSame(['a1' => true], (new WebhookNotifier($httpClient, new NullLogger()))->notifyAll([self::trigger('a1')]));
         self::assertSame(2, $httpClient->getRequestsCount());
+    }
+
+    #[TimeSensitive]
+    public function testEveryAttemptOfAnAlertCarriesTheSameFiredAt(): void
+    {
+        $sent = [];
+        $statuses = [503, 503, 200, 503, 503, 200];
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options) use (&$sent, &$statuses): MockResponse {
+            $body = json_decode($options['body'], true, 512, JSON_THROW_ON_ERROR);
+            $sent[$body['alertId']][] = $body['firedAt'];
+
+            return new MockResponse('', ['http_code' => array_shift($statuses)]);
+        });
+        $notifier = new WebhookNotifier($httpClient, new NullLogger());
+
+        self::assertSame(['a1' => true], $notifier->notifyAll([self::trigger('a1')]));
+        self::assertSame(['a2' => true], $notifier->notifyAll([self::trigger('a2', firedAt: '2026-01-02T04:00:00+00:00')]));
+        self::assertSame([
+            'a1' => array_fill(0, 3, '2026-01-02T03:04:05+00:00'),
+            'a2' => array_fill(0, 3, '2026-01-02T04:00:00+00:00'),
+        ], $sent);
     }
 
     public function testGivesUpAfterThreeAttemptsAndCountsRedirectsAsFailures(): void
@@ -116,10 +138,10 @@ final class WebhookNotifierTest extends KernelTestCase
         self::assertSame(['a1' => false], $result);
     }
 
-    private static function trigger(string $id, string $webhookUrl = 'https://example.test/hook'): AlertTrigger
+    private static function trigger(string $id, string $webhookUrl = 'https://example.test/hook', string $firedAt = '2026-01-02T03:04:05+00:00'): AlertTrigger
     {
         $alert = new AlertView($id, Pair::BTC_USD, AlertCondition::Above, 60000.0, $webhookUrl, new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'), false);
 
-        return new AlertTrigger($alert, 65000.5);
+        return new AlertTrigger($alert, 65000.5, new \DateTimeImmutable($firedAt));
     }
 }
