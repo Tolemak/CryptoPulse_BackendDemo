@@ -29,6 +29,7 @@ final class AlertEvaluatorServiceTest extends TestCase
     public function testClaimsAndNotifiesWhenConditionFirstCrosses(): void
     {
         $alert = $this->alert(AlertCondition::Above, 60000.0, fired: false);
+        $price = $this->priceAt(65000.0);
 
         $repo = $this->createMock(AlertRepository::class);
         $repo->method('findByPair')->willReturn([$alert]);
@@ -38,10 +39,10 @@ final class AlertEvaluatorServiceTest extends TestCase
 
         $notifier = $this->createMock(WebhookNotifier::class);
         $notifier->expects(self::once())->method('notifyAll')
-            ->with([new AlertTrigger($alert, 65000.0)])
+            ->with([new AlertTrigger($alert, 65000.0, $price->updatedAt)])
             ->willReturn(['a1' => true]);
 
-        (new AlertEvaluatorService($repo, $notifier, new NullLogger()))->evaluate([$this->priceAt(65000.0)]);
+        (new AlertEvaluatorService($repo, $notifier, new NullLogger()))->evaluate([$price]);
     }
 
     public function testReleasesTheClaimWhenDeliveryFailsSoTheNextPollRetries(): void
@@ -187,6 +188,8 @@ final class AlertEvaluatorServiceTest extends TestCase
     {
         $btc = $this->alert(AlertCondition::Above, 60000.0, fired: false, id: 'btc');
         $eth = new AlertView('eth', Pair::ETH_USD, AlertCondition::Below, 3000.0, 'https://example.test/hook', new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'), false);
+        $btcPrice = $this->priceAt(65000.0);
+        $ethPrice = $this->priceAt(2500.0, Pair::ETH_USD);
 
         $repo = $this->createStub(AlertRepository::class);
         $repo->method('findByPair')->willReturnCallback(fn (Pair $pair) => Pair::BTC_USD === $pair ? [$btc] : [$eth]);
@@ -194,9 +197,9 @@ final class AlertEvaluatorServiceTest extends TestCase
 
         $notifier = $this->createMock(WebhookNotifier::class);
         $notifier->expects(self::once())->method('notifyAll')
-            ->with([new AlertTrigger($btc, 65000.0), new AlertTrigger($eth, 2500.0)])
+            ->with([new AlertTrigger($btc, 65000.0, $btcPrice->updatedAt), new AlertTrigger($eth, 2500.0, $ethPrice->updatedAt)])
             ->willReturn(['btc' => true, 'eth' => true]);
 
-        (new AlertEvaluatorService($repo, $notifier, new NullLogger()))->evaluate([$this->priceAt(65000.0), $this->priceAt(2500.0, Pair::ETH_USD)]);
+        (new AlertEvaluatorService($repo, $notifier, new NullLogger()))->evaluate([$btcPrice, $ethPrice]);
     }
 }

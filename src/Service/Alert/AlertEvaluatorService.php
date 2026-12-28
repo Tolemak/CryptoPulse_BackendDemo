@@ -43,7 +43,7 @@ final class AlertEvaluatorService
                     $token = $alert->fired ? null : $this->alerts->claimDelivery($alert->id, $price->updatedAt);
                     if (null !== $token) {
                         $claims[$alert->id] = $token;
-                        $triggers[] = new AlertTrigger($alert, $price->median);
+                        $triggers[] = new AlertTrigger($alert, $price->median, $price->updatedAt);
                     }
                 }
             }
