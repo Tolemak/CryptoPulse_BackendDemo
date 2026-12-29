@@ -51,6 +51,6 @@ final class RefreshAthCommandTest extends TestCase
             new NullLogger(),
         );
 
-        return new RefreshAthCommand(new AthRefreshService($client, new AthCacheService(new ArrayAdapter())), $logger ?? new NullLogger());
+        return new RefreshAthCommand(new AthRefreshService($client, new AthCacheService(new ArrayAdapter()), $logger ?? new NullLogger()));
     }
 }
