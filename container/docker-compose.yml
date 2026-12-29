@@ -8,6 +8,8 @@ services:
     restart: unless-stopped
     mem_limit: 192m
     cpus: 1.0
+    environment:
+      REDIS_URL: redis://redis:6379
     volumes:
       - ..:/var/www/site:z
       - ./apache/default.conf:/etc/apache2/sites-enabled/000-default.conf:z

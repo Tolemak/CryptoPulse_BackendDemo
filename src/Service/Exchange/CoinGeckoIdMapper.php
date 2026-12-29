@@ -43,11 +43,4 @@ final class CoinGeckoIdMapper
     {
         return self::COINGECKO_IDS[$pair->value];
     }
-
-    public function fromCoinGeckoId(string $id): ?Pair
-    {
-        $pairValue = array_search($id, self::COINGECKO_IDS, true);
-
-        return false === $pairValue ? null : Pair::from($pairValue);
-    }
 }

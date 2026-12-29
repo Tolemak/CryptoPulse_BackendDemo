@@ -7,7 +7,6 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
-use Symfony\Component\Console\Style\SymfonyStyle;
 
 #[AsCommand(
     name: 'app:refresh-ath',
@@ -23,10 +22,13 @@ final class RefreshAthCommand extends Command
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $io = new SymfonyStyle($input, $output);
+        $aths = $this->refresh->refreshAll();
+        if ([] === $aths) {
+            return Command::FAILURE;
+        }
 
-        foreach ($this->refresh->refreshAll() as $ath) {
-            $io->writeln(sprintf(
+        foreach ($aths as $ath) {
+            $output->writeln(sprintf(
                 '%s: ATH %.2f (%s)',
                 $ath->pair->value,
                 $ath->athPrice,

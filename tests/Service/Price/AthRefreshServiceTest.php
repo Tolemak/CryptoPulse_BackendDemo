@@ -22,7 +22,7 @@ final class AthRefreshServiceTest extends TestCase
         $service = new AthRefreshService($this->coinGeckoReturning([
             ['id' => 'bitcoin', 'ath' => 126080.0, 'ath_date' => '2025-10-06T10:57:42.000Z', 'market_cap' => 1000],
             ['id' => 'ethereum', 'ath' => 4946.05, 'ath_date' => '2025-08-24T00:00:00.000Z', 'market_cap' => 500],
-        ]), $cache);
+        ]), $cache, new NullLogger());
 
         $refreshed = $service->refreshAll();
 
@@ -35,7 +35,7 @@ final class AthRefreshServiceTest extends TestCase
     {
         $cache = new AthCacheService(new ArrayAdapter());
         $httpClient = new MockHttpClient(fn () => new MockResponse('', ['http_code' => 500]));
-        $service = new AthRefreshService($this->coinGeckoWith($httpClient), $cache);
+        $service = new AthRefreshService($this->coinGeckoWith($httpClient), $cache, new NullLogger());
 
         self::assertSame([], $service->refreshAll());
         self::assertNull($cache->read(Pair::BTC_USD));

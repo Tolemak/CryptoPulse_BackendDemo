@@ -17,6 +17,7 @@ final readonly class CreateAlertRequest
 
         #[Assert\NotNull]
         #[Assert\Positive]
+        #[Assert\LessThan(1e12)]
         public ?float $threshold = null,
 
         #[Assert\NotBlank]

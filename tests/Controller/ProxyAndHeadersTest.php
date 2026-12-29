@@ -30,6 +30,18 @@ final class ProxyAndHeadersTest extends WebTestCase
         self::assertResponseIsSuccessful();
     }
 
+    public function testInboundLimitIsSharedByAnIpv6Network(): void
+    {
+        $client = static::createClient();
+        $this->exhaustInboundLimitFor('2001:4860:4860::');
+
+        $client->request('GET', '/api/prices', server: $this->viaCloudflare('2001:4860:4860::8888'));
+        self::assertResponseStatusCodeSame(429);
+
+        $client->request('GET', '/api/prices', server: $this->viaCloudflare('2001:4860:4861::8888'));
+        self::assertResponseIsSuccessful();
+    }
+
     public function testASpoofedForwardedForEntryCannotDodgeTheLimit(): void
     {
         $client = static::createClient();

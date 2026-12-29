@@ -22,12 +22,13 @@ flags=(
 )
 
 docker run --rm "${flags[@]}" "$image" sh -c '
+  set -e
   php -m | grep -qx mbstring
-  php -m | grep -qx "Zend OPcache" || exit 1
+  php -m | grep -qx "Zend OPcache"
   php -r "require \"vendor/autoload.php\";"
   test -r .env
   grep -qx APP_ENV=prod .env
-  ! grep -Eq "SECRET|PASSWORD|TOKEN|DSN" .env
+  if grep -Eq "SECRET|PASSWORD|TOKEN|DSN" .env; then exit 1; fi
   test ! -w composer.json
   . /etc/apache2/envvars
   apache2 -t

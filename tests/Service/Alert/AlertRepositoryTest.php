@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Predis\Client;
 
 /**
- * Runs against a real Redis instance (REDIS_URL from phpunit.dist.xml).
+ * Runs against a real Redis instance (TEST_REDIS_URL from phpunit.dist.xml).
  */
 final class AlertRepositoryTest extends TestCase
 {

@@ -56,6 +56,15 @@ final class AlertControllerTest extends WebTestCase
         self::assertArrayHasKey('threshold', $data['violations']);
     }
 
+    public function testCreateAlertReturns422ForAThresholdThatOverflowsToInfinity(): void
+    {
+        $client = static::createClient();
+        $client->request('POST', '/api/alerts', server: ['CONTENT_TYPE' => 'application/json'], content: '{"pair":"BTC_USD","condition":"above","threshold":1e999,"webhookUrl":"https://example.test/hook"}');
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertArrayHasKey('threshold', self::jsonBody($client)['violations']);
+    }
+
     public function testCreateAlertReturns422ForInvalidWebhookUrl(): void
     {
         $client = static::createClient();

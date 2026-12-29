@@ -13,8 +13,6 @@ use Psr\Cache\CacheItemPoolInterface;
  */
 final class PriceCacheService
 {
-    public const int FRESH_SECONDS = 3900;
-
     private const int TTL_SECONDS = 21600;
 
     private const string SCHEMA_VERSION = 'v2';

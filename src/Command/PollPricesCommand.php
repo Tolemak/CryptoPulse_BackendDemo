@@ -4,6 +4,7 @@ namespace App\Command;
 
 use App\Service\Alert\AlertEvaluatorService;
 use App\Service\Price\PriceRefreshService;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -16,9 +17,12 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 )]
 final class PollPricesCommand extends Command
 {
+    private const int LOCK_WAIT_SECONDS = 60;
+
     public function __construct(
         private readonly PriceRefreshService $refresh,
         private readonly AlertEvaluatorService $alerts,
+        private readonly LoggerInterface $logger,
     ) {
         parent::__construct();
     }
@@ -27,7 +31,19 @@ final class PollPricesCommand extends Command
     {
         $io = new SymfonyStyle($input, $output);
 
-        $prices = $this->refresh->refreshAll();
+        $prices = $this->refresh->refreshAll(self::LOCK_WAIT_SECONDS);
+        if (null === $prices) {
+            $io->warning('Another refresh is still running, skipping this run.');
+
+            return Command::SUCCESS;
+        }
+
+        if ([] === $prices) {
+            $this->logger->error('No pair could be refreshed.');
+
+            return Command::FAILURE;
+        }
+
         foreach ($prices as $price) {
             $io->writeln(sprintf(
                 '%s: %.2f (from %d exchange(s))',

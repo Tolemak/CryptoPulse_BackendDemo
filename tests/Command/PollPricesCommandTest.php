@@ -14,11 +14,16 @@ use App\Service\Price\PriceAggregatorService;
 use App\Service\Price\PriceCacheService;
 use App\Service\Price\PriceRefreshService;
 use App\Tests\Service\Price\StubExchangeClient;
+use App\Tests\Support\BusyStore;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Symfony\Bridge\PhpUnit\Attribute\TimeSensitive;
+use Symfony\Bridge\PhpUnit\ClockMock;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\PersistingStoreInterface;
 use Symfony\Component\Lock\Store\InMemoryStore;
 
 final class PollPricesCommandTest extends TestCase
@@ -44,21 +49,54 @@ final class PollPricesCommandTest extends TestCase
         self::assertSame(0, (new CommandTester($this->command($repo, $notifier)))->execute([]));
     }
 
-    private function command(AlertRepository $repo, WebhookNotifier $notifier): PollPricesCommand
+    public function testItFailsAndLogsAnErrorWhenNoPairCouldBeRefreshed(): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error');
+        $command = $this->command($this->createStub(AlertRepository::class), $this->createStub(WebhookNotifier::class), price: null, logger: $logger);
+
+        self::assertSame(1, (new CommandTester($command))->execute([]));
+    }
+
+    #[TimeSensitive(PriceRefreshService::class)]
+    public function testItWaitsForARunningRefreshAndThenPolls(): void
+    {
+        $command = $this->command($this->createStub(AlertRepository::class), $this->createStub(WebhookNotifier::class), new BusyStore(3));
+        $tester = new CommandTester($command);
+
+        self::assertSame(0, $tester->execute([]));
+        self::assertStringContainsString('BTC_USD: 101.00', $tester->getDisplay());
+    }
+
+    #[TimeSensitive(PriceRefreshService::class)]
+    public function testARunSkippedBecauseTheRefreshNeverEndsIsNotAFailure(): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::never())->method('error');
+        $repo = $this->createMock(AlertRepository::class);
+        $repo->expects(self::never())->method('findByPair');
+        $started = ClockMock::time();
+        $command = $this->command($repo, $this->createStub(WebhookNotifier::class), new BusyStore(\PHP_INT_MAX), logger: $logger);
+
+        self::assertSame(0, (new CommandTester($command))->execute([]));
+        self::assertEqualsWithDelta(60, ClockMock::time() - $started, 2);
+    }
+
+    private function command(AlertRepository $repo, WebhookNotifier $notifier, ?PersistingStoreInterface $store = null, ?float $price = 100.0, ?LoggerInterface $logger = null): PollPricesCommand
     {
         $aggregator = new PriceAggregatorService([
-            new StubExchangeClient(Exchange::Binance, 100.0),
-            new StubExchangeClient(Exchange::Kraken, 102.0),
-            new StubExchangeClient(Exchange::Coinbase, 101.0),
+            new StubExchangeClient(Exchange::Binance, $price),
+            new StubExchangeClient(Exchange::Kraken, null === $price ? null : $price + 2),
+            new StubExchangeClient(Exchange::Coinbase, null === $price ? null : $price + 1),
         ]);
 
         $refresh = new PriceRefreshService(
             $aggregator,
             new PriceCacheService(new ArrayAdapter()),
-            new LockFactory(new InMemoryStore()),
+            new LockFactory($store ?? new InMemoryStore()),
             new NullLogger(),
         );
 
-        return new PollPricesCommand($refresh, new AlertEvaluatorService($repo, $notifier, new NullLogger()));
+        return new PollPricesCommand($refresh, new AlertEvaluatorService($repo, $notifier, new NullLogger()), $logger ?? new NullLogger());
     }
 }
