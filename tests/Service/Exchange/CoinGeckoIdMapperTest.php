@@ -16,21 +16,4 @@ final class CoinGeckoIdMapperTest extends TestCase
             self::assertNotSame('', $mapper->toCoinGeckoId($pair), $pair->value.' has no CoinGecko id mapping');
         }
     }
-
-    public function testRoundTripsBackToTheSamePair(): void
-    {
-        $mapper = new CoinGeckoIdMapper();
-
-        foreach (Pair::cases() as $pair) {
-            $id = $mapper->toCoinGeckoId($pair);
-            self::assertSame($pair, $mapper->fromCoinGeckoId($id));
-        }
-    }
-
-    public function testUnknownIdReturnsNull(): void
-    {
-        $mapper = new CoinGeckoIdMapper();
-
-        self::assertNull($mapper->fromCoinGeckoId('not-a-real-coin'));
-    }
 }

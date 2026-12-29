@@ -138,6 +138,51 @@ final class WebhookNotifierTest extends KernelTestCase
         self::assertSame(['a1' => false], $result);
     }
 
+    public function testAnOversizedResponseFailsOnlyItsOwnDelivery(): void
+    {
+        $httpClient = new MockHttpClient(fn (string $method, string $url) => new MockResponse(
+            str_contains($url, 'big') ? str_repeat('a', 65537) : str_repeat('a', 65536),
+        ));
+
+        $result = (new WebhookNotifier($httpClient, new NullLogger()))->notifyAll([
+            self::trigger('big', 'https://big.example.test/hook'),
+            self::trigger('ok', 'https://ok.example.test/hook'),
+        ]);
+
+        self::assertSame(['big' => false, 'ok' => true], $result);
+    }
+
+    public function testAsksForAnUncompressedResponseSoTheLimitCountsWhatIsBuffered(): void
+    {
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options): MockResponse {
+            self::assertContains('Accept-Encoding: identity', $options['headers']);
+
+            return new MockResponse();
+        });
+
+        self::assertSame(['a1' => true], (new WebhookNotifier($httpClient, new NullLogger()))->notifyAll([self::trigger('a1')]));
+    }
+
+    /**
+     * Runs the wired notifier and reads what reached the log, so the HTTP
+     * client's own messages are covered too.
+     */
+    public function testTheWebhookUrlNeverReachesTheLog(): void
+    {
+        self::bootKernel();
+        $log = self::$kernel?->getLogDir().'/test.log';
+        file_put_contents($log, '');
+        $notifier = self::getContainer()->get(WebhookNotifier::class);
+        self::assertInstanceOf(WebhookNotifier::class, $notifier);
+
+        $notifier->notifyAll([self::trigger('a1', 'http://169.254.169.254/hook/secret-token?key=secret-key')]);
+
+        $written = (string) file_get_contents($log);
+        self::assertStringContainsString('169.254.169.254', $written);
+        self::assertStringContainsString('TransportException', $written);
+        self::assertStringNotContainsString('secret-', $written);
+    }
+
     private static function trigger(string $id, string $webhookUrl = 'https://example.test/hook', string $firedAt = '2026-01-02T03:04:05+00:00'): AlertTrigger
     {
         $alert = new AlertView($id, Pair::BTC_USD, AlertCondition::Above, 60000.0, $webhookUrl, new \DateTimeImmutable(), new \DateTimeImmutable('+1 day'), false);

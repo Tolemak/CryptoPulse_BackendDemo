@@ -42,6 +42,31 @@ final class PriceControllerTest extends WebTestCase
         self::assertEquals(65000.0, $data[0]['median']);
     }
 
+    public function testListIsEmptyBeforeTheFirstPoll(): void
+    {
+        $client = static::createClient();
+        $client->request('GET', '/api/prices');
+
+        self::assertResponseIsSuccessful();
+        self::assertSame([], self::jsonBody($client));
+    }
+
+    public function testListAnswers503WhenRedisIsDown(): void
+    {
+        $redisUrl = $_ENV['REDIS_URL'];
+        $_ENV['REDIS_URL'] = $_SERVER['REDIS_URL'] = 'redis://127.0.0.1:1';
+
+        try {
+            $client = static::createClient();
+            $client->request('GET', '/api/prices');
+
+            self::assertResponseStatusCodeSame(503);
+            self::assertArrayHasKey('error', self::jsonBody($client));
+        } finally {
+            $_ENV['REDIS_URL'] = $_SERVER['REDIS_URL'] = $redisUrl;
+        }
+    }
+
     public function testShowReturns404WhenNoDataCachedYet(): void
     {
         $client = static::createClient();

@@ -18,20 +18,20 @@ final class PriceRefreshService
     }
 
     /**
-     * @return AggregatedPrice[] verified prices, or the still fresh cached ones while another refresh runs
+     * @return AggregatedPrice[]|null verified prices, or null when another refresh still runs after the wait
      */
-    public function refreshAll(): array
+    public function refreshAll(int $waitSeconds = 0): ?array
     {
         $lock = $this->lockFactory->createLock('app:poll-prices', ttl: 300.0, autoRelease: true);
-        if (!$lock->acquire()) {
-            $this->logger->info('Refresh already in progress, returning current cache instead.');
+        $deadline = time() + $waitSeconds;
+        while (!$lock->acquire()) {
+            if (time() >= $deadline) {
+                $this->logger->info('Refresh already in progress, skipping.');
 
-            $freshSince = time() - PriceCacheService::FRESH_SECONDS;
+                return null;
+            }
 
-            return array_values(array_filter(
-                $this->cache->readMany(Pair::cases()),
-                static fn (AggregatedPrice $price) => $price->updatedAt->getTimestamp() >= $freshSince,
-            ));
+            usleep(250_000);
         }
 
         try {

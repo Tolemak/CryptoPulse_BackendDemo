@@ -4,6 +4,7 @@ namespace App\EventListener;
 
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
@@ -30,7 +31,8 @@ final class ApiRateLimitListener
             return;
         }
 
-        $limit = $this->limiterFactory->create($request->getClientIp() ?? 'unknown')->consume();
+        $clientIp = $request->getClientIp();
+        $limit = $this->limiterFactory->create(null === $clientIp ? 'unknown' : IpUtils::anonymize($clientIp, 0, 8))->consume();
 
         if (!$limit->isAccepted()) {
             $response = new JsonResponse(['error' => 'Too many requests.'], 429);

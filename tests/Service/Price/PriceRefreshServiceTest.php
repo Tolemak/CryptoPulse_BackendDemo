@@ -3,12 +3,12 @@
 namespace App\Tests\Service\Price;
 
 use App\Dto\AggregatedPrice;
-use App\Dto\PriceQuote;
 use App\Enum\Exchange;
 use App\Enum\Pair;
 use App\Service\Price\PriceAggregatorService;
 use App\Service\Price\PriceCacheService;
 use App\Service\Price\PriceRefreshService;
+use App\Tests\Support\BusyStore;
 use PHPUnit\Framework\TestCase;
 use Predis\Client;
 use Psr\Log\NullLogger;
@@ -26,27 +26,16 @@ final class PriceRefreshServiceTest extends TestCase
 
         $prices = $service->refreshAll();
 
-        self::assertCount(count(Pair::cases()), $prices);
+        self::assertCount(count(Pair::cases()), $prices ?? []);
         self::assertSame(101.0, $cache->read(Pair::BTC_USD)?->median);
     }
 
-    public function testRefreshAllFallsBackToTheCacheWhileAnotherRunHoldsTheLock(): void
+    public function testRefreshAllSkipsWhileAnotherRunHoldsTheLock(): void
     {
         $cache = new PriceCacheService(new ArrayAdapter());
-        $cache->write(new AggregatedPrice(
-            Pair::BTC_USD,
-            42.0,
-            [new PriceQuote(Exchange::Binance, Pair::BTC_USD, 42.0, new \DateTimeImmutable())],
-            new \DateTimeImmutable(),
-        ));
 
-        $lockFactory = new LockFactory(new InMemoryStore());
-        $lockFactory->createLock('app:poll-prices', ttl: 300.0, autoRelease: false)->acquire();
-
-        $prices = $this->service($cache, $lockFactory)->refreshAll();
-
-        self::assertCount(1, $prices);
-        self::assertSame(42.0, $prices[0]->median);
+        self::assertNull($this->service($cache, new LockFactory(new BusyStore(1)))->refreshAll());
+        self::assertNull($cache->read(Pair::BTC_USD));
     }
 
     public function testASingleQuoteKeepsThePreviousValueAndItsTimestamp(): void
@@ -64,19 +53,6 @@ final class PriceRefreshServiceTest extends TestCase
         self::assertSame([], $service->refreshAll());
         self::assertSame(42.0, $cache->read(Pair::BTC_USD)?->median);
         self::assertEquals($updatedAt, $cache->read(Pair::BTC_USD)->updatedAt);
-    }
-
-    public function testTheLockedFallbackLeavesOutStaleValues(): void
-    {
-        $cache = new PriceCacheService(new ArrayAdapter());
-        $cache->write(new AggregatedPrice(Pair::BTC_USD, 42.0, [], new \DateTimeImmutable('-2 hours')));
-        $cache->write(new AggregatedPrice(Pair::ETH_USD, 7.0, [], new \DateTimeImmutable()));
-        $lockFactory = new LockFactory(new InMemoryStore());
-        $lockFactory->createLock('app:poll-prices', ttl: 300.0, autoRelease: false)->acquire();
-
-        $prices = $this->service($cache, $lockFactory)->refreshAll();
-
-        self::assertSame([Pair::ETH_USD], array_map(static fn (AggregatedPrice $price) => $price->pair, $prices));
     }
 
     public function testAPriceOutlivesSeveralMissedPolls(): void

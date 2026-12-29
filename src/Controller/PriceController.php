@@ -8,10 +8,12 @@ use App\Enum\Pair;
 use App\EventListener\DeferredPriceRefreshListener;
 use App\Service\Price\AthCacheService;
 use App\Service\Price\PriceCacheService;
+use Predis\ClientInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -23,6 +25,7 @@ final class PriceController extends AbstractController
         private readonly AthCacheService $athCache,
         #[Autowire(service: 'limiter.manual_refresh')]
         private readonly RateLimiterFactory $refreshLimiter,
+        private readonly ClientInterface $redis,
     ) {
     }
 
@@ -38,6 +41,15 @@ final class PriceController extends AbstractController
             $price = $pricesByPair[$pair->value] ?? null;
             if ($price !== null) {
                 $prices[] = $this->withAth($price, $athByPair[$pair->value] ?? null);
+            }
+        }
+
+        // The cache swallows connection errors, so an empty list may just mean Redis is down.
+        if ([] === $prices) {
+            try {
+                $this->redis->ping();
+            } catch (\Throwable) {
+                throw new ServiceUnavailableHttpException(message: 'Price data is temporarily unavailable.');
             }
         }
 

@@ -44,7 +44,11 @@ DELETE /api/alerts/{id}
 vendor/bin/phpunit
 ```
 
-Some tests need a running Redis (`REDIS_URL` in `.env.test`).
+The tests need a running Redis. They use database 1 on `localhost:6379` unless `REDIS_URL` points elsewhere, and flush it. In the Compose container, from `container/`:
+
+```bash
+docker compose exec -e REDIS_URL=redis://redis:6379/1 web-server vendor/bin/phpunit
+```
 
 ## Operational notes
 
