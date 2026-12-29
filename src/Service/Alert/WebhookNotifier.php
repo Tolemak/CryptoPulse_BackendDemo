@@ -69,7 +69,7 @@ class WebhookNotifier
             try {
                 $responses[$alertId] = $this->client->request('POST', $trigger->alert->webhookUrl, [
                     'json' => self::payload($trigger),
-                    // Uncompressed, so the limit below counts the bytes that get buffered.
+                    // The limit bounds what is buffered while other receivers are awaited, hence uncompressed.
                     'headers' => ['Accept-Encoding' => 'identity'],
                     'on_progress' => self::limitResponseSize(...),
                 ]);
@@ -87,12 +87,18 @@ class WebhookNotifier
 
         try {
             $status = $response->getStatusCode();
-            $response->getContent(false);
         } catch (ExceptionInterface $e) {
-            $this->logFailure('Webhook delivery attempt failed.', $trigger, $e, ['attempt' => $attempt]);
+            // The transfer can break after the status has already arrived.
+            $status = $response->getInfo('http_code');
+            if ($status < 200) {
+                $this->logFailure('Webhook delivery attempt failed.', $trigger, $e, ['attempt' => $attempt]);
 
-            return false;
+                return false;
+            }
         }
+
+        // Only the status counts: drop the body instead of downloading it.
+        $response->cancel();
 
         if ($status < 200 || $status >= 300) {
             $this->logger->warning('Webhook answered with a non-2xx status.', ['alertId' => $alertId, 'attempt' => $attempt, 'status' => $status]);

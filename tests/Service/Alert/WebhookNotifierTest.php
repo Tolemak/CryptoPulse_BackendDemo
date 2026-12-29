@@ -11,11 +11,14 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
 use Symfony\Bridge\PhpUnit\Attribute\TimeSensitive;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+use Symfony\Component\HttpClient\DecoratorTrait;
 use Symfony\Component\HttpClient\Exception\TransportException;
+use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Symfony\Contracts\HttpClient\ResponseInterface;
 
 final class WebhookNotifierTest extends KernelTestCase
 {
@@ -116,9 +119,14 @@ final class WebhookNotifierTest extends KernelTestCase
 
     public function testOnlyFailedDeliveriesAreRetried(): void
     {
-        $httpClient = new MockHttpClient(fn (string $method, string $url) => str_contains($url, 'down')
-            ? new MockResponse('', ['error' => 'connection refused'])
-            : new MockResponse('', ['http_code' => 200]));
+        $attempts = [];
+        $httpClient = new MockHttpClient(function (string $method, string $url) use (&$attempts): MockResponse {
+            $attempts[] = $url;
+
+            return str_contains($url, 'down')
+                ? throw new TransportException('Connection refused.')
+                : new MockResponse('', ['http_code' => 200]);
+        });
 
         $result = (new WebhookNotifier($httpClient, new NullLogger()))->notifyAll([
             self::trigger('ok', 'https://up.example.test/hook'),
@@ -126,7 +134,7 @@ final class WebhookNotifierTest extends KernelTestCase
         ]);
 
         self::assertSame(['ok' => true, 'ko' => false], $result);
-        self::assertSame(4, $httpClient->getRequestsCount());
+        self::assertCount(4, $attempts);
     }
 
     public function testARequestThatCannotBeSentIsAFailureNotACrash(): void
@@ -138,18 +146,58 @@ final class WebhookNotifierTest extends KernelTestCase
         self::assertSame(['a1' => false], $result);
     }
 
-    public function testAnOversizedResponseFailsOnlyItsOwnDelivery(): void
+    /**
+     * @return iterable<string, array{\Closure(): MockResponse}>
+     */
+    public static function unusableBodyProvider(): iterable
     {
-        $httpClient = new MockHttpClient(fn (string $method, string $url) => new MockResponse(
-            str_contains($url, 'big') ? str_repeat('a', 65537) : str_repeat('a', 65536),
-        ));
+        yield 'over the limit' => [static fn () => new MockResponse(str_repeat('a', 65537))];
+        yield 'never arrives' => [static fn () => new MockResponse((static function () {
+            yield '';
+        })())];
+        yield 'breaks after the status' => [static fn () => new MockResponse('', ['error' => 'transfer closed'])];
+    }
 
-        $result = (new WebhookNotifier($httpClient, new NullLogger()))->notifyAll([
-            self::trigger('big', 'https://big.example.test/hook'),
-            self::trigger('ok', 'https://ok.example.test/hook'),
-        ]);
+    /**
+     * The receiver has accepted the notification, so sending it again would duplicate it.
+     *
+     * @param \Closure(): MockResponse $response
+     */
+    #[DataProvider('unusableBodyProvider')]
+    public function testA2xxStatusIsADeliveryWhateverHappensToTheBody(\Closure $response): void
+    {
+        $httpClient = new MockHttpClient($response);
 
-        self::assertSame(['big' => false, 'ok' => true], $result);
+        self::assertSame(['a1' => true], (new WebhookNotifier($httpClient, new NullLogger()))->notifyAll([self::trigger('a1')]));
+        self::assertSame(1, $httpClient->getRequestsCount());
+    }
+
+    public function testTheBodyIsNotDownloaded(): void
+    {
+        $client = new class(new MockHttpClient(new MockResponse('ignored'))) implements HttpClientInterface {
+            use DecoratorTrait {
+                request as private send;
+            }
+
+            public ?ResponseInterface $response = null;
+
+            /** @param array<mixed> $options */
+            public function request(string $method, string $url, array $options = []): ResponseInterface
+            {
+                return $this->response = $this->send($method, $url, $options);
+            }
+        };
+
+        (new WebhookNotifier($client, new NullLogger()))->notifyAll([self::trigger('a1')]);
+
+        self::assertTrue($client->response?->getInfo('canceled'));
+    }
+
+    public function testARefusedConnectionIsAFailure(): void
+    {
+        $notifier = new WebhookNotifier(HttpClient::create(), new NullLogger());
+
+        self::assertSame(['a1' => false], $notifier->notifyAll([self::trigger('a1', 'http://127.0.0.1:1/hook')]));
     }
 
     public function testAsksForAnUncompressedResponseSoTheLimitCountsWhatIsBuffered(): void

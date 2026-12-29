@@ -11,7 +11,8 @@ use Psr\Log\LoggerInterface;
  * resets silently when it crosses back — never re-fires while still crossed.
  * An alert is claimed before its webhook goes out, marked fired once it is
  * delivered and released otherwise, so overlapping runs cannot notify twice
- * and a failed or interrupted delivery is retried on a later poll.
+ * and a failed or interrupted delivery is retried on a later poll while the
+ * condition still holds.
  */
 final class AlertEvaluatorService
 {
