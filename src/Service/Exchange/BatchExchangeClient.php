@@ -122,19 +122,17 @@ abstract class BatchExchangeClient implements BulkFetchingExchangeClientInterfac
 
         $this->logger->error('Exchange refused unknown symbols.', [
             'exchange' => $this->exchange()->value,
-            'symbols' => $this->symbols($search->unknown()),
-            'unresolved' => $this->symbols($search->unresolved()),
+            'symbols' => $this->symbols(...$search->unknown()),
+            'unresolved' => $this->symbols(...$search->unresolved()),
         ]);
 
         return $prices;
     }
 
     /**
-     * @param list<Pair> $pairs
-     *
-     * @return list<string>
+     * @return string[]
      */
-    private function symbols(array $pairs): array
+    private function symbols(Pair ...$pairs): array
     {
         return array_map(fn (Pair $pair) => $this->symbolMapper->toSymbol($this->exchange(), $pair), $pairs);
     }

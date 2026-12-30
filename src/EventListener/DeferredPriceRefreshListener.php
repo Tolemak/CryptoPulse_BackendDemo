@@ -2,7 +2,6 @@
 
 namespace App\EventListener;
 
-use App\Dto\AggregatedPrice;
 use App\Service\Alert\AlertEvaluatorService;
 use App\Service\Price\PriceRefreshService;
 use Psr\Log\LoggerInterface;
@@ -32,18 +31,12 @@ final class DeferredPriceRefreshListener
             return;
         }
 
-        $this->refresh->refreshAll(evaluate: $this->evaluate(...));
-    }
-
-    /**
-     * @param AggregatedPrice[] $prices
-     */
-    private function evaluate(array $prices): void
-    {
-        try {
-            $this->alerts->evaluate($prices);
-        } catch (\Throwable $e) {
-            $this->logger->error('Alerts could not be evaluated after a manual refresh.', ['exception' => $e]);
-        }
+        $this->refresh->refreshAll(evaluate: function (array $prices): void {
+            try {
+                $this->alerts->evaluate($prices);
+            } catch (\Throwable $e) {
+                $this->logger->error('Alerts could not be evaluated after a manual refresh.', ['exception' => $e]);
+            }
+        });
     }
 }
