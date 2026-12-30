@@ -38,7 +38,7 @@ final class ProxyAndHeadersTest extends WebTestCase
         $client->request('GET', '/api/prices', server: $this->viaCloudflare('2001:4860:4860::8888'));
         self::assertResponseStatusCodeSame(429);
 
-        $client->request('GET', '/api/prices', server: $this->viaCloudflare('2001:4860:4861::8888'));
+        $client->request('GET', '/api/prices', server: $this->viaCloudflare('2001:4860:4860:1::8888'));
         self::assertResponseIsSuccessful();
     }
 

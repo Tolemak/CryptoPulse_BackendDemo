@@ -9,8 +9,10 @@ use App\Service\Price\PriceAggregatorService;
 use App\Service\Price\PriceCacheService;
 use App\Service\Price\PriceRefreshService;
 use App\Tests\Support\BusyStore;
+use App\Tests\Support\RefusingPool;
 use PHPUnit\Framework\TestCase;
 use Predis\Client;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Cache\Adapter\RedisAdapter;
@@ -24,10 +26,25 @@ final class PriceRefreshServiceTest extends TestCase
         $cache = new PriceCacheService(new ArrayAdapter());
         $service = $this->service($cache, new LockFactory(new InMemoryStore()));
 
-        $prices = $service->refreshAll();
+        $refreshed = $service->refreshAll();
 
-        self::assertCount(count(Pair::cases()), $prices ?? []);
+        self::assertNotNull($refreshed);
+        self::assertTrue($refreshed->stored);
+        self::assertCount(count(Pair::cases()), $refreshed->prices);
         self::assertSame(101.0, $cache->read(Pair::BTC_USD)?->median);
+    }
+
+    public function testRefusedWritesAreLoggedOnceAndReported(): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error')->with(self::anything(), ['pairs' => array_column(Pair::cases(), 'value')]);
+        $service = $this->service(new PriceCacheService(new RefusingPool()), new LockFactory(new InMemoryStore()), $logger);
+
+        $refreshed = $service->refreshAll();
+
+        self::assertNotNull($refreshed);
+        self::assertFalse($refreshed->stored);
+        self::assertCount(count(Pair::cases()), $refreshed->prices);
     }
 
     public function testRefreshAllSkipsWhileAnotherRunHoldsTheLock(): void
@@ -50,7 +67,7 @@ final class PriceRefreshServiceTest extends TestCase
             new NullLogger(),
         );
 
-        self::assertSame([], $service->refreshAll());
+        self::assertSame([], $service->refreshAll()?->prices);
         self::assertSame(42.0, $cache->read(Pair::BTC_USD)?->median);
         self::assertEquals($updatedAt, $cache->read(Pair::BTC_USD)->updatedAt);
     }
@@ -67,7 +84,7 @@ final class PriceRefreshServiceTest extends TestCase
         $redis->flushdb();
     }
 
-    private function service(PriceCacheService $cache, LockFactory $lockFactory): PriceRefreshService
+    private function service(PriceCacheService $cache, LockFactory $lockFactory, LoggerInterface $logger = new NullLogger()): PriceRefreshService
     {
         $aggregator = new PriceAggregatorService([
             new StubExchangeClient(Exchange::Binance, 100.0),
@@ -75,6 +92,6 @@ final class PriceRefreshServiceTest extends TestCase
             new StubExchangeClient(Exchange::Coinbase, 101.0),
         ]);
 
-        return new PriceRefreshService($aggregator, $cache, $lockFactory, new NullLogger());
+        return new PriceRefreshService($aggregator, $cache, $lockFactory, $logger);
     }
 }

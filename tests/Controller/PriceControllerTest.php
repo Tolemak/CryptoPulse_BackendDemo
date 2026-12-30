@@ -10,6 +10,7 @@ use App\Enum\Pair;
 use App\Service\Price\AthCacheService;
 use App\Service\Price\PriceCacheService;
 use App\Tests\Support\IsolatedRedis;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -51,14 +52,16 @@ final class PriceControllerTest extends WebTestCase
         self::assertSame([], self::jsonBody($client));
     }
 
-    public function testListAnswers503WhenRedisIsDown(): void
+    #[TestWith(['/api/prices'])]
+    #[TestWith(['/api/prices/BTC_USD'])]
+    public function testAnswers503WhenRedisIsDown(string $path): void
     {
         $redisUrl = $_ENV['REDIS_URL'];
         $_ENV['REDIS_URL'] = $_SERVER['REDIS_URL'] = 'redis://127.0.0.1:1';
 
         try {
             $client = static::createClient();
-            $client->request('GET', '/api/prices');
+            $client->request('GET', $path);
 
             self::assertResponseStatusCodeSame(503);
             self::assertArrayHasKey('error', self::jsonBody($client));
@@ -130,6 +133,23 @@ final class PriceControllerTest extends WebTestCase
         self::assertEquals(100000.0, $data['athPrice']);
         self::assertEquals(-35.0, $data['pctFromAth']);
         self::assertEquals(1_500_000_000_000.0, $data['marketCap']);
+    }
+
+    public function testAMedianAboveTheStoredAthIsTheNewAth(): void
+    {
+        $client = static::createClient();
+        $updatedAt = new \DateTimeImmutable('2026-12-30T12:00:00+00:00');
+        $this->priceCache()->write(new AggregatedPrice(Pair::BTC_USD, 130000.0, [], $updatedAt));
+        $this->athCache()->write(new AthInfo(Pair::BTC_USD, 126080.0, new \DateTimeImmutable('2025-10-06'), new \DateTimeImmutable(), 1000.0));
+
+        $client->request('GET', '/api/prices/BTC_USD');
+
+        self::assertResponseIsSuccessful();
+        $data = self::jsonBody($client);
+        self::assertEquals(130000.0, $data['athPrice']);
+        self::assertEquals($updatedAt, new \DateTimeImmutable($data['athDate']));
+        self::assertEquals(0.0, $data['pctFromAth']);
+        self::assertEquals(1000.0, $data['marketCap']);
     }
 
     public function testListSortsByMarketCapDescendingWithUnknownsLast(): void

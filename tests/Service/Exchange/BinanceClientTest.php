@@ -7,8 +7,11 @@ use App\Enum\Pair;
 use App\Service\Exchange\BinanceClient;
 use App\Service\Exchange\PairSymbolMapper;
 use App\Service\Exchange\UpstreamThrottle;
+use App\Tests\Support\PickyExchange;
 use App\Tests\Support\Upstream;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -107,8 +110,89 @@ final class BinanceClientTest extends TestCase
         self::assertSame([], $this->client($httpClient)->fetchPrices([]));
     }
 
-    private function client(MockHttpClient $httpClient, ?RateLimiterFactory $limiter = null, ?UpstreamThrottle $throttle = null): BinanceClient
+    /**
+     * @return iterable<string, array{list<string>, list<string>}>
+     */
+    public static function unknownSymbolProvider(): iterable
     {
-        return new BinanceClient($httpClient, $limiter ?? Upstream::unlimited(), $throttle ?? Upstream::throttle(), new PairSymbolMapper(), new NullLogger());
+        yield 'first' => [['BTCUSDT'], ['BTC_USD']];
+        yield 'middle' => [['LINKUSDT'], ['LINK_USD']];
+        yield 'last' => [['INJUSDT'], ['INJ_USD']];
+        yield 'two in different halves' => [['ETHUSDT', 'AAVEUSDT'], ['ETH_USD', 'AAVE_USD']];
+    }
+
+    /**
+     * @param list<string> $symbols
+     * @param list<string> $pairs
+     */
+    #[DataProvider('unknownSymbolProvider')]
+    public function testAnUnknownSymbolCostsOnlyItsOwnPair(array $symbols, array $pairs): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error')
+            ->with(self::anything(), ['exchange' => 'binance', 'symbols' => $symbols, 'unresolved' => []]);
+
+        $quotes = $this->client(PickyExchange::binance($symbols), logger: $logger)->fetchPrices(Pair::cases());
+
+        self::assertSame($pairs, array_keys($quotes, null, true));
+    }
+
+    public function testTheSearchForUnknownSymbolsStopsAtTheRequestLimit(): void
+    {
+        $mapper = new PairSymbolMapper();
+        $httpClient = PickyExchange::binance(array_map($mapper->toBinanceSymbol(...), Pair::cases()));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error');
+
+        $this->client($httpClient, logger: $logger)->fetchPrices(Pair::cases());
+
+        self::assertSame(13, $httpClient->getRequestsCount());
+    }
+
+    /**
+     * @return iterable<string, array{int, string}>
+     */
+    public static function otherFailureProvider(): iterable
+    {
+        yield 'too many requests' => [429, '{"code":-1003,"msg":"Too many requests."}'];
+        yield 'ip ban' => [418, '{"code":-1003,"msg":"Banned."}'];
+        yield 'server error' => [503, '{"code":-1121,"msg":"Invalid symbol."}'];
+        yield 'another bad request' => [400, '{"code":-1100,"msg":"Illegal characters."}'];
+        yield 'bad request without json' => [400, '<html></html>'];
+    }
+
+    #[DataProvider('otherFailureProvider')]
+    public function testOtherFailuresNeverSplitTheBatch(int $status, string $body): void
+    {
+        $httpClient = new MockHttpClient(fn () => new MockResponse($body, ['http_code' => $status]));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::never())->method('error');
+
+        $quotes = $this->client($httpClient, logger: $logger)->fetchPrices(Pair::cases());
+
+        self::assertSame([], array_filter($quotes));
+        self::assertSame(1, $httpClient->getRequestsCount());
+    }
+
+    #[DataProvider('otherFailureProvider')]
+    public function testAFailureDuringTheSearchEndsItWithoutBlamingAPair(int $status, string $body): void
+    {
+        $httpClient = new MockHttpClient([
+            new MockResponse('{"code":-1121,"msg":"Invalid symbol."}', ['http_code' => 400]),
+            new MockResponse($body, ['http_code' => $status]),
+        ]);
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error')
+            ->with(self::anything(), ['exchange' => 'binance', 'symbols' => [], 'unresolved' => ['BTCUSDT', 'ETHUSDT']]);
+
+        $quotes = $this->client($httpClient, logger: $logger)->fetchPrices([Pair::BTC_USD, Pair::ETH_USD]);
+
+        self::assertSame(['BTC_USD' => null, 'ETH_USD' => null], $quotes);
+        self::assertSame(2, $httpClient->getRequestsCount());
+    }
+
+    private function client(MockHttpClient $httpClient, ?RateLimiterFactory $limiter = null, ?UpstreamThrottle $throttle = null, ?LoggerInterface $logger = null): BinanceClient
+    {
+        return new BinanceClient($httpClient, $limiter ?? Upstream::unlimited(), $throttle ?? Upstream::throttle(), new PairSymbolMapper(), $logger ?? new NullLogger());
     }
 }

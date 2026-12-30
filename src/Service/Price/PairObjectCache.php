@@ -29,13 +29,16 @@ final class PairObjectCache
 
     /**
      * @param T $value
+     *
+     * @return bool false when the pool refused the entry, e.g. a full Redis
      */
-    public function write(Pair $pair, object $value): void
+    public function write(Pair $pair, object $value): bool
     {
         $item = $this->cache->getItem($this->key($pair));
         $item->set($value);
         $item->expiresAfter($this->ttlSeconds);
-        $this->cache->save($item);
+
+        return $this->cache->save($item);
     }
 
     /**

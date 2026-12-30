@@ -15,6 +15,7 @@ use App\Service\Price\PriceCacheService;
 use App\Service\Price\PriceRefreshService;
 use App\Tests\Service\Price\StubExchangeClient;
 use App\Tests\Support\BusyStore;
+use App\Tests\Support\RefusingPool;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -82,7 +83,16 @@ final class PollPricesCommandTest extends TestCase
         self::assertEqualsWithDelta(60, ClockMock::time() - $started, 2);
     }
 
-    private function command(AlertRepository $repo, WebhookNotifier $notifier, ?PersistingStoreInterface $store = null, ?float $price = 100.0, ?LoggerInterface $logger = null): PollPricesCommand
+    public function testItEvaluatesAlertsAndThenFailsWhenTheCacheRefusesThePrices(): void
+    {
+        $repo = $this->createMock(AlertRepository::class);
+        $repo->expects(self::exactly(count(Pair::cases())))->method('findByPair')->willReturn([]);
+        $command = $this->command($repo, $this->createStub(WebhookNotifier::class), pool: new RefusingPool());
+
+        self::assertSame(1, (new CommandTester($command))->execute([]));
+    }
+
+    private function command(AlertRepository $repo, WebhookNotifier $notifier, ?PersistingStoreInterface $store = null, ?float $price = 100.0, ?LoggerInterface $logger = null, ArrayAdapter $pool = new ArrayAdapter()): PollPricesCommand
     {
         $aggregator = new PriceAggregatorService([
             new StubExchangeClient(Exchange::Binance, $price),
@@ -92,7 +102,7 @@ final class PollPricesCommandTest extends TestCase
 
         $refresh = new PriceRefreshService(
             $aggregator,
-            new PriceCacheService(new ArrayAdapter()),
+            new PriceCacheService($pool),
             new LockFactory($store ?? new InMemoryStore()),
             new NullLogger(),
         );

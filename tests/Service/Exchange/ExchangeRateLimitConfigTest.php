@@ -9,6 +9,7 @@ use App\Service\Exchange\KrakenClient;
 use App\Service\Exchange\PairSymbolMapper;
 use App\Service\Exchange\UpstreamThrottle;
 use App\Tests\Support\IsolatedRedis;
+use App\Tests\Support\PickyExchange;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -62,6 +63,24 @@ final class ExchangeRateLimitConfigTest extends KernelTestCase
         );
 
         $this->assertEveryPollQuotesEveryPair(fn () => $client->fetchPrices(Pair::cases()));
+    }
+
+    public function testBinanceLimiterCoversTheSearchForTwoUnknownSymbols(): void
+    {
+        $client = new BinanceClient(PickyExchange::binance(['BTCUSDT', 'NEARUSDT']), $this->limiter('binance_api'), $this->throttle(), new PairSymbolMapper(), new NullLogger());
+
+        for ($i = 1; $i <= self::CONSECUTIVE_POLLS; ++$i) {
+            self::assertSame(['BTC_USD', 'NEAR_USD'], array_keys($client->fetchPrices(Pair::cases()), null, true));
+        }
+    }
+
+    public function testKrakenLimiterPacesTheSearchForAnUnknownPair(): void
+    {
+        $httpClient = PickyExchange::kraken(['XBTUSD']);
+        $client = new KrakenClient($httpClient, $this->limiter('kraken_api'), $this->throttle(), new PairSymbolMapper(), new NullLogger());
+
+        self::assertSame(['BTC_USD'], array_keys($client->fetchPrices(Pair::cases()), null, true));
+        self::assertGreaterThan(5, $httpClient->getRequestsCount(), 'The search has to outlast the burst for this test to mean anything.');
     }
 
     /**

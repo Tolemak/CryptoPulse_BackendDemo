@@ -7,8 +7,11 @@ use App\Enum\Pair;
 use App\Service\Exchange\KrakenClient;
 use App\Service\Exchange\PairSymbolMapper;
 use App\Service\Exchange\UpstreamThrottle;
+use App\Tests\Support\PickyExchange;
 use App\Tests\Support\Upstream;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -49,6 +52,41 @@ final class KrakenClientTest extends TestCase
 
         self::assertNull($this->client($httpClient, $throttle)->fetchPrice(Pair::BTC_USD));
         self::assertFalse($throttle->isBackingOff('kraken'));
+    }
+
+    public function testAnUnknownPairCostsOnlyItsOwnQuote(): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error')
+            ->with(self::anything(), ['exchange' => 'kraken', 'symbols' => ['XDGUSD'], 'unresolved' => []]);
+
+        $quotes = $this->client(PickyExchange::kraken(['XDGUSD']), logger: $logger)->fetchPrices(Pair::cases());
+
+        self::assertSame(['DOGE_USD'], array_keys($quotes, null, true));
+    }
+
+    /**
+     * @return iterable<string, array{int, string}>
+     */
+    public static function otherFailureProvider(): iterable
+    {
+        yield 'rate limit error' => [200, '{"error":["EAPI:Rate limit exceeded"]}'];
+        yield 'service error' => [200, '{"error":["EService:Unavailable"]}'];
+        yield 'too many requests' => [429, ''];
+        yield 'server error' => [503, '{"error":["EQuery:Unknown asset pair"]}'];
+    }
+
+    #[DataProvider('otherFailureProvider')]
+    public function testOtherFailuresNeverSplitTheBatch(int $status, string $body): void
+    {
+        $httpClient = new MockHttpClient(fn () => new MockResponse($body, ['http_code' => $status]));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::never())->method('error');
+
+        $quotes = $this->client($httpClient, logger: $logger)->fetchPrices(Pair::cases());
+
+        self::assertSame([], array_filter($quotes));
+        self::assertSame(1, $httpClient->getRequestsCount());
     }
 
     public function testRateLimitErrorStartsABackOff(): void
@@ -97,8 +135,8 @@ final class KrakenClientTest extends TestCase
         self::assertNull($this->client($httpClient)->fetchPrice(Pair::BTC_USD));
     }
 
-    private function client(MockHttpClient $httpClient, ?UpstreamThrottle $throttle = null): KrakenClient
+    private function client(MockHttpClient $httpClient, ?UpstreamThrottle $throttle = null, ?LoggerInterface $logger = null): KrakenClient
     {
-        return new KrakenClient($httpClient, Upstream::unlimited(), $throttle ?? Upstream::throttle(), new PairSymbolMapper(), new NullLogger());
+        return new KrakenClient($httpClient, Upstream::unlimited(), $throttle ?? Upstream::throttle(), new PairSymbolMapper(), $logger ?? new NullLogger());
     }
 }
