@@ -6,6 +6,20 @@
 
 API w Symfony, które pobiera ceny krypto z Binance, Kraken i Coinbase, trzyma medianę dla każdej pary (z co najmniej dwóch giełd) w Redisie i wysyła alerty webhookiem, gdy cena przekroczy próg. Redis to jedyny magazyn, bez bazy SQL. Frontend: [CryptoPulse_Frontend](https://github.com/Tolemak/CryptoPulse_Frontend).
 
+**Działające demo: [crypto-pulse.tolemak.pl](https://crypto-pulse.tolemak.pl/)**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Tolemak/CryptoPulse_Frontend/main/docs/board-dark-pl.webp">
+  <img alt="Tablica CryptoPulse z cenami kryptowalut" src="https://raw.githubusercontent.com/Tolemak/CryptoPulse_Frontend/main/docs/board-light-pl.webp">
+</picture>
+
+Co pokazuje kod:
+
+- **Mediana cen:** cena jest zapisywana tylko wtedy, gdy parę wyceniają co najmniej dwie giełdy.
+- **Limity zapytań:** 60 zapytań do API na minutę i 10 nowych alertów na godzinę dla jednego odwiedzającego; zapytania do giełd mają osobne limity.
+- **Alerty z ponawianiem:** webhook jest wysyłany do 3 razy. Jeśli to się nie uda, API ponawia próbę przy kolejnych odczytach cen, dopóki cena jest za progiem.
+- **Zabezpieczone webhooki:** zapytania na adresy sieci prywatnych są blokowane, a przekierowania nie są wykonywane.
+
 ## Uruchomienie
 
 ```bash
@@ -16,8 +30,6 @@ docker compose exec web-server php bin/console app:poll-prices
 ```
 
 API pod `http://localhost:40057`. Bez Dockera: PHP 8.6, Composer, lokalny Redis 8.12, potem `composer install` i `php -S 127.0.0.1:8000 -t public`.
-
-Obraz produkcyjny: po zielonych testach na `master` CI buduje cały runtime z `container/Dockerfile.app` (`vendor` z Composera, Apache na porcie 8080 bez roota), wypycha go jako `ghcr.io/tolemak/cryptopulse-app:<sha commita>` (i `:latest`) i dołącza podpisane poświadczenie pochodzenia builda. Serwer sam pobiera obraz i weryfikuje poświadczenie; CI nigdy się z nim nie łączy.
 
 Ceny odświeża cron, nie aplikacja:
 
@@ -37,6 +49,10 @@ POST   /api/alerts              {pair, condition: above|below, threshold, webhoo
 GET    /api/alerts/{id}
 DELETE /api/alerts/{id}
 ```
+
+## Obraz produkcyjny
+
+Po zielonych testach na `master` CI buduje cały runtime z `container/Dockerfile.app` (`vendor` z Composera, Apache na porcie 8080 bez roota), wypycha go jako `ghcr.io/tolemak/cryptopulse-app:<sha commita>` (i `:latest`) i dołącza podpisane poświadczenie pochodzenia builda. Serwer sam pobiera obraz i weryfikuje poświadczenie; CI nigdy się z nim nie łączy.
 
 ## Testy
 
