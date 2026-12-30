@@ -2,6 +2,7 @@
 
 namespace App\Tests\Service\Price;
 
+use App\Dto\AthInfo;
 use App\Enum\Pair;
 use App\Service\Exchange\CoinGeckoClient;
 use App\Service\Exchange\CoinGeckoIdMapper;
@@ -9,8 +10,10 @@ use App\Service\Price\AthCacheService;
 use App\Service\Price\AthRefreshService;
 use App\Tests\Support\Upstream;
 use PHPUnit\Framework\TestCase;
+use Predis\Client;
 use Psr\Log\NullLogger;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Component\Cache\Adapter\RedisAdapter;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
@@ -39,6 +42,18 @@ final class AthRefreshServiceTest extends TestCase
 
         self::assertSame([], $service->refreshAll());
         self::assertNull($cache->read(Pair::BTC_USD));
+    }
+
+    public function testAnAthOutlivesSeveralFailedNights(): void
+    {
+        $redis = new Client($_ENV['REDIS_URL']);
+        $redis->flushdb();
+        (new AthCacheService(new RedisAdapter($redis)))->write(new AthInfo(Pair::BTC_USD, 126080.0, new \DateTimeImmutable('2025-10-06'), new \DateTimeImmutable()));
+        $keys = $redis->keys('*');
+
+        self::assertCount(1, $keys);
+        self::assertEqualsWithDelta(7 * 86400, $redis->ttl($keys[0]), 5);
+        $redis->flushdb();
     }
 
     /**

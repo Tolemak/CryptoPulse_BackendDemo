@@ -12,7 +12,7 @@ use Psr\Cache\CacheItemPoolInterface;
  */
 final class AthCacheService
 {
-    private const int TTL_SECONDS = 90000;
+    private const int TTL_SECONDS = 604800;
 
     private const string SCHEMA_VERSION = 'v1';
 
@@ -24,9 +24,9 @@ final class AthCacheService
         $this->store = new PairObjectCache($cache, 'price.ath.'.self::SCHEMA_VERSION, AthInfo::class, self::TTL_SECONDS);
     }
 
-    public function write(AthInfo $ath): void
+    public function write(AthInfo $ath): bool
     {
-        $this->store->write($ath->pair, $ath);
+        return $this->store->write($ath->pair, $ath);
     }
 
     public function read(Pair $pair): ?AthInfo

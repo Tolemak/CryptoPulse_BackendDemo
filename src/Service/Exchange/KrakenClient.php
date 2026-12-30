@@ -3,10 +3,12 @@
 namespace App\Service\Exchange;
 
 use App\Enum\Exchange;
+use App\Exception\UnknownSymbolException;
 
 final class KrakenClient extends BatchExchangeClient
 {
     private const array THROTTLE_ERRORS = ['EAPI:Rate limit exceeded', 'EGeneral:Too many requests', 'EService:Throttled'];
+    private const string UNKNOWN_PAIR_ERROR = 'EQuery:Unknown asset pair';
 
     public function exchange(): Exchange
     {
@@ -25,6 +27,10 @@ final class KrakenClient extends BatchExchangeClient
         ]));
 
         $errors = $data['error'] ?? [];
+        if ([self::UNKNOWN_PAIR_ERROR] === $errors) {
+            throw new UnknownSymbolException();
+        }
+
         if (!is_array($errors) || [] !== $errors) {
             $this->logger->warning('Kraken returned an error.', ['error' => $errors]);
             if (is_array($errors) && [] !== array_intersect(self::THROTTLE_ERRORS, $errors)) {

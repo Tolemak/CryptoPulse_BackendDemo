@@ -126,7 +126,7 @@ final class AlertControllerTest extends WebTestCase
         $client = static::createClient();
         $limiter = static::getContainer()->get('limiter.alert_create');
         self::assertInstanceOf(RateLimiterFactory::class, $limiter);
-        $limiter->create('2001:4860:4860:1::')->consume(9);
+        $limiter->create('2001:4860:4860::')->consume(9);
 
         $this->assertNetworkSharesTheLastPlace($client, 'Too many alerts created from this address. Try again later.');
     }
@@ -134,9 +134,22 @@ final class AlertControllerTest extends WebTestCase
     public function testIpv6AddressesOfOneNetworkShareTheVisitorCap(): void
     {
         $client = static::createClient();
-        $this->storeAlerts('2001:4860:4860:1::', 19);
+        $this->storeAlerts('2001:4860:4860::', 19);
 
         $this->assertNetworkSharesTheLastPlace($client, 'This address already has 20 active alerts. Delete one or wait until one expires.');
+    }
+
+    public function testAVisitorLeavesNoLockFileBehind(): void
+    {
+        $client = static::createClient();
+        $pattern = sys_get_temp_dir().'/sf.*.lock';
+        $before = glob($pattern);
+        $address = sprintf('2001:4860:%x:%x::1', random_int(1, 0xFFFF), random_int(1, 0xFFFF));
+
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => $address]);
+
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame($before, glob($pattern));
     }
 
     public function testResponsesDoNotExposeTheVisitor(): void
@@ -191,11 +204,11 @@ final class AlertControllerTest extends WebTestCase
         $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4860:1::1']);
         self::assertResponseStatusCodeSame(201);
 
-        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4860:1:a:b:c:d']);
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4860:2:a:b:c:d']);
         self::assertResponseStatusCodeSame(429);
         self::assertSame($refusal, self::jsonBody($client)['error']);
 
-        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4860:2::1']);
+        $this->post($client, $this->validPayload(), ['REMOTE_ADDR' => '2001:4860:4861::1']);
         self::assertResponseStatusCodeSame(201);
     }
 

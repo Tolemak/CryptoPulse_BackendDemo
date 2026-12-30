@@ -25,9 +25,9 @@ final class PriceCacheService
         $this->store = new PairObjectCache($cache, 'price.aggregate.'.self::SCHEMA_VERSION, AggregatedPrice::class, self::TTL_SECONDS);
     }
 
-    public function write(AggregatedPrice $price): void
+    public function write(AggregatedPrice $price): bool
     {
-        $this->store->write($price->pair, $price);
+        return $this->store->write($price->pair, $price);
     }
 
     public function read(Pair $pair): ?AggregatedPrice

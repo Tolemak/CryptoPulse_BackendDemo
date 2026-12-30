@@ -2,8 +2,8 @@ framework:
     rate_limiter:
         binance_api:
             policy: 'token_bucket'
-            limit: 10
-            rate: { interval: '1 minute', amount: 10 }
+            limit: 30
+            rate: { interval: '1 minute', amount: 30 }
             storage_service: app.rate_limiter.storage
         kraken_api:
             policy: 'token_bucket'
@@ -20,15 +20,18 @@ framework:
             limit: 5
             rate: { interval: '1 minute' }
             storage_service: app.rate_limiter.storage
+        # No lock per visitor: flock never deletes its files, so each address would leave one behind.
         api_inbound:
             policy: 'sliding_window'
             limit: 60
             interval: '1 minute'
+            lock_factory: null
             storage_service: app.rate_limiter.storage
         alert_create:
             policy: 'sliding_window'
             limit: 10
             interval: '1 hour'
+            lock_factory: null
             storage_service: app.rate_limiter.storage
         manual_refresh:
             policy: 'fixed_window'

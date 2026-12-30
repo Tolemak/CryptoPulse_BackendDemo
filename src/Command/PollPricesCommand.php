@@ -31,20 +31,20 @@ final class PollPricesCommand extends Command
     {
         $io = new SymfonyStyle($input, $output);
 
-        $prices = $this->refresh->refreshAll(self::LOCK_WAIT_SECONDS);
-        if (null === $prices) {
+        $refreshed = $this->refresh->refreshAll(self::LOCK_WAIT_SECONDS);
+        if (null === $refreshed) {
             $io->warning('Another refresh is still running, skipping this run.');
 
             return Command::SUCCESS;
         }
 
-        if ([] === $prices) {
+        if ([] === $refreshed->prices) {
             $this->logger->error('No pair could be refreshed.');
 
             return Command::FAILURE;
         }
 
-        foreach ($prices as $price) {
+        foreach ($refreshed->prices as $price) {
             $io->writeln(sprintf(
                 '%s: %.2f (from %d exchange(s))',
                 $price->pair->value,
@@ -53,8 +53,8 @@ final class PollPricesCommand extends Command
             ));
         }
 
-        $this->alerts->evaluate($prices);
+        $this->alerts->evaluate($refreshed->prices);
 
-        return Command::SUCCESS;
+        return $refreshed->stored ? Command::SUCCESS : Command::FAILURE;
     }
 }

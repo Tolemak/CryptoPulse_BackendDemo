@@ -2,6 +2,7 @@
 
 namespace App\Service\Exchange;
 
+use App\Enum\Exchange;
 use App\Enum\Pair;
 
 final class PairSymbolMapper
@@ -71,6 +72,15 @@ final class PairSymbolMapper
         'AAVE_USD' => 'AAVEUSD',
         'INJ_USD' => 'INJUSD',
     ];
+
+    public function toSymbol(Exchange $exchange, Pair $pair): string
+    {
+        return match ($exchange) {
+            Exchange::Binance => $this->toBinanceSymbol($pair),
+            Exchange::Kraken => $this->toKrakenSymbol($pair),
+            Exchange::Coinbase => $this->toCoinbaseSymbol($pair),
+        };
+    }
 
     public function toBinanceSymbol(Pair $pair): string
     {

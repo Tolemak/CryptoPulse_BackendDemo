@@ -44,13 +44,8 @@ final class PriceController extends AbstractController
             }
         }
 
-        // The cache swallows connection errors, so an empty list may just mean Redis is down.
         if ([] === $prices) {
-            try {
-                $this->redis->ping();
-            } catch (\Throwable) {
-                throw new ServiceUnavailableHttpException(message: 'Price data is temporarily unavailable.');
-            }
+            $this->assertRedisIsUp();
         }
 
         return $this->json($this->sortByMarketCap($prices));
@@ -62,6 +57,8 @@ final class PriceController extends AbstractController
         $price = $this->cache->read(Pair::fromRouteParam($pair));
 
         if ($price === null) {
+            $this->assertRedisIsUp();
+
             return $this->json(['error' => 'No price data yet for this pair. Try again shortly.'], 404);
         }
 
@@ -94,13 +91,30 @@ final class PriceController extends AbstractController
     }
 
     /**
+     * The cache swallows connection errors, so a miss may just mean Redis is down.
+     */
+    private function assertRedisIsUp(): void
+    {
+        try {
+            $this->redis->ping();
+        } catch (\Throwable) {
+            throw new ServiceUnavailableHttpException(message: 'Price data is temporarily unavailable.');
+        }
+    }
+
+    /**
      * ATH is refreshed on its own daily schedule (app:refresh-ath) - here we
-     * just decorate the current price with whatever ATH is cached.
+     * just decorate the current price with whatever ATH is cached, unless the
+     * price has already passed it.
      *
      * @return array<string, mixed>
      */
     private function withAth(AggregatedPrice $price, ?AthInfo $ath): array
     {
+        if (null !== $ath && $price->median > $ath->athPrice) {
+            $ath = new AthInfo($price->pair, $price->median, $price->updatedAt, $ath->updatedAt, $ath->marketCap);
+        }
+
         return [
             'pair' => $price->pair,
             'median' => $price->median,

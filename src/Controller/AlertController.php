@@ -34,7 +34,8 @@ final class AlertController extends AbstractController
     public function create(#[MapRequestPayload] CreateAlertRequest $payload, Request $request): JsonResponse
     {
         $clientIp = $request->getClientIp();
-        $visitor = null === $clientIp ? 'unknown' : IpUtils::anonymize($clientIp, 0, 8);
+        // One person can hold a whole IPv6 /48, that is 65536 networks of /64.
+        $visitor = null === $clientIp ? 'unknown' : IpUtils::anonymize($clientIp, 0, 10);
 
         $limit = $this->createLimiter->create($visitor)->consume();
         if (!$limit->isAccepted()) {

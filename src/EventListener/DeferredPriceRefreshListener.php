@@ -2,14 +2,16 @@
 
 namespace App\EventListener;
 
+use App\Service\Alert\AlertEvaluatorService;
 use App\Service\Price\PriceRefreshService;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpKernel\Event\TerminateEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 
 /**
- * Polls the exchanges once the response has left, so the caller who asked for
- * a refresh does not wait for them.
+ * Polls the exchanges and evaluates alerts once the response has left, so the
+ * caller who asked for a refresh does not wait for them.
  */
 #[AsEventListener(event: KernelEvents::TERMINATE)]
 final class DeferredPriceRefreshListener
@@ -18,13 +20,23 @@ final class DeferredPriceRefreshListener
 
     public function __construct(
         private readonly PriceRefreshService $refresh,
+        private readonly AlertEvaluatorService $alerts,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
     public function __invoke(TerminateEvent $event): void
     {
-        if ($event->getRequest()->attributes->getBoolean(self::REQUEST_ATTRIBUTE)) {
-            $this->refresh->refreshAll();
+        if (!$event->getRequest()->attributes->getBoolean(self::REQUEST_ATTRIBUTE)) {
+            return;
+        }
+
+        $prices = $this->refresh->refreshAll()->prices ?? [];
+
+        try {
+            $this->alerts->evaluate($prices);
+        } catch (\Throwable $e) {
+            $this->logger->error('Alerts could not be evaluated after a manual refresh.', ['exception' => $e]);
         }
     }
 }

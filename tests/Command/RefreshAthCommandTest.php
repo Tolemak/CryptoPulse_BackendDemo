@@ -7,6 +7,7 @@ use App\Service\Exchange\CoinGeckoClient;
 use App\Service\Exchange\CoinGeckoIdMapper;
 use App\Service\Price\AthCacheService;
 use App\Service\Price\AthRefreshService;
+use App\Tests\Support\RefusingPool;
 use App\Tests\Support\Upstream;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -38,10 +39,19 @@ final class RefreshAthCommandTest extends TestCase
         self::assertStringNotContainsString('ATH', $tester->getDisplay());
     }
 
+    public function testItFailsAndLogsAnErrorWhenTheCacheRefusesEveryAth(): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error')->with(self::anything(), ['pairs' => ['BTC_USD']]);
+        $rows = [['id' => 'bitcoin', 'ath' => 126080.0, 'ath_date' => '2025-10-06T10:57:42.000Z', 'market_cap' => 1000]];
+
+        self::assertSame(1, (new CommandTester($this->command($rows, $logger, new RefusingPool())))->execute([]));
+    }
+
     /**
      * @param list<array<string, mixed>> $rows
      */
-    private function command(array $rows, ?LoggerInterface $logger = null): RefreshAthCommand
+    private function command(array $rows, ?LoggerInterface $logger = null, ArrayAdapter $pool = new ArrayAdapter()): RefreshAthCommand
     {
         $client = new CoinGeckoClient(
             new MockHttpClient(fn () => new MockResponse((string) json_encode($rows))),
@@ -51,6 +61,6 @@ final class RefreshAthCommandTest extends TestCase
             new NullLogger(),
         );
 
-        return new RefreshAthCommand(new AthRefreshService($client, new AthCacheService(new ArrayAdapter()), $logger ?? new NullLogger()));
+        return new RefreshAthCommand(new AthRefreshService($client, new AthCacheService($pool), $logger ?? new NullLogger()));
     }
 }

@@ -4,17 +4,20 @@ namespace App\Service\Exchange;
 
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\RateLimiter\Exception\MaxWaitDurationExceededException;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
 /**
- * Local token bucket per upstream, plus a shared back-off window once the
- * upstream itself answers 429/418 - honouring Retry-After when it sends one.
+ * Local token bucket per upstream, waited for only when it refills within
+ * seconds, plus a shared back-off window once the upstream itself answers
+ * 429/418 - honouring Retry-After when it sends one.
  */
 final class UpstreamThrottle
 {
     private const int DEFAULT_BACKOFF_SECONDS = 60;
     private const int MAX_BACKOFF_SECONDS = 3600;
+    private const int MAX_WAIT_SECONDS = 2;
 
     public function __construct(
         private readonly CacheItemPoolInterface $cache,
@@ -31,18 +34,18 @@ final class UpstreamThrottle
         }
 
         try {
-            $accepted = $limiterFactory->create()->consume($tokens)->isAccepted();
+            $limiterFactory->create()->reserve($tokens, self::MAX_WAIT_SECONDS)->wait();
         } catch (\InvalidArgumentException $e) {
             $this->logger->error('Rate limiter cannot cover this request.', ['upstream' => $upstream, 'error' => $e->getMessage()]);
 
             return false;
-        }
-
-        if (!$accepted) {
+        } catch (MaxWaitDurationExceededException) {
             $this->logger->warning('Local rate limit exhausted, skipping request.', ['upstream' => $upstream]);
+
+            return false;
         }
 
-        return $accepted;
+        return true;
     }
 
     public function isBackingOff(string $upstream): bool
