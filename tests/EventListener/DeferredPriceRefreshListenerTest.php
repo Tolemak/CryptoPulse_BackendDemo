@@ -52,6 +52,22 @@ final class DeferredPriceRefreshListenerTest extends TestCase
         self::assertSame(101.0, $cache->read(Pair::BTC_USD)?->median);
     }
 
+    public function testNoOtherRefreshStartsWhileAlertsAreEvaluated(): void
+    {
+        $locks = new LockFactory(new InMemoryStore());
+        $free = null;
+        $repo = $this->createStub(AlertRepository::class);
+        $repo->method('findByPair')->willReturnCallback(function () use ($locks, &$free): array {
+            $free ??= $locks->createLock('app:poll-prices')->acquire();
+
+            return [];
+        });
+
+        $this->listener($repo, $this->createStub(WebhookNotifier::class), new PriceCacheService(new ArrayAdapter()), locks: $locks)($this->event(refresh: true));
+
+        self::assertFalse($free);
+    }
+
     public function testOtherRequestsDoNotEvaluateAlerts(): void
     {
         $repo = $this->createMock(AlertRepository::class);
@@ -60,13 +76,13 @@ final class DeferredPriceRefreshListenerTest extends TestCase
         $this->listener($repo, $this->createStub(WebhookNotifier::class), new PriceCacheService(new ArrayAdapter()))($this->event(refresh: false));
     }
 
-    private function listener(AlertRepository $repo, WebhookNotifier $notifier, PriceCacheService $cache, LoggerInterface $logger = new NullLogger()): DeferredPriceRefreshListener
+    private function listener(AlertRepository $repo, WebhookNotifier $notifier, PriceCacheService $cache, LoggerInterface $logger = new NullLogger(), LockFactory $locks = new LockFactory(new InMemoryStore())): DeferredPriceRefreshListener
     {
         $aggregator = new PriceAggregatorService([
             new StubExchangeClient(Exchange::Binance, 100.0),
             new StubExchangeClient(Exchange::Kraken, 102.0),
         ]);
-        $refresh = new PriceRefreshService($aggregator, $cache, new LockFactory(new InMemoryStore()), new NullLogger());
+        $refresh = new PriceRefreshService($aggregator, $cache, $locks, new NullLogger());
 
         return new DeferredPriceRefreshListener($refresh, new AlertEvaluatorService($repo, $notifier, new NullLogger()), $logger);
     }

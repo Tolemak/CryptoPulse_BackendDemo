@@ -19,9 +19,11 @@ final class PriceRefreshService
     }
 
     /**
+     * @param (\Closure(AggregatedPrice[]): void)|null $evaluate called under the lock, so that alerts see prices in the order they were read
+     *
      * @return PriceRefresh|null null when another refresh still runs after the wait
      */
-    public function refreshAll(int $waitSeconds = 0): ?PriceRefresh
+    public function refreshAll(int $waitSeconds = 0, ?\Closure $evaluate = null): ?PriceRefresh
     {
         $lock = $this->lockFactory->createLock('app:poll-prices', ttl: 300.0, autoRelease: true);
         $deadline = time() + $waitSeconds;
@@ -45,7 +47,12 @@ final class PriceRefreshService
                 }
             }
 
-            return new PriceRefresh($prices, $this->store($prices));
+            $refreshed = new PriceRefresh($prices, $this->store($prices));
+            if (null !== $evaluate && [] !== $prices) {
+                $evaluate($prices);
+            }
+
+            return $refreshed;
         } finally {
             $lock->release();
         }

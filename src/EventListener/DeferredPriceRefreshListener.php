@@ -2,6 +2,7 @@
 
 namespace App\EventListener;
 
+use App\Dto\AggregatedPrice;
 use App\Service\Alert\AlertEvaluatorService;
 use App\Service\Price\PriceRefreshService;
 use Psr\Log\LoggerInterface;
@@ -31,8 +32,14 @@ final class DeferredPriceRefreshListener
             return;
         }
 
-        $prices = $this->refresh->refreshAll()->prices ?? [];
+        $this->refresh->refreshAll(evaluate: $this->evaluate(...));
+    }
 
+    /**
+     * @param AggregatedPrice[] $prices
+     */
+    private function evaluate(array $prices): void
+    {
         try {
             $this->alerts->evaluate($prices);
         } catch (\Throwable $e) {

@@ -31,7 +31,7 @@ final class PollPricesCommand extends Command
     {
         $io = new SymfonyStyle($input, $output);
 
-        $refreshed = $this->refresh->refreshAll(self::LOCK_WAIT_SECONDS);
+        $refreshed = $this->refresh->refreshAll(self::LOCK_WAIT_SECONDS, $this->alerts->evaluate(...));
         if (null === $refreshed) {
             $io->warning('Another refresh is still running, skipping this run.');
 
@@ -52,8 +52,6 @@ final class PollPricesCommand extends Command
                 count($price->breakdown),
             ));
         }
-
-        $this->alerts->evaluate($refreshed->prices);
 
         return $refreshed->stored ? Command::SUCCESS : Command::FAILURE;
     }
