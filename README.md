@@ -6,6 +6,20 @@
 
 Symfony API that polls Binance, Kraken and Coinbase for crypto prices, keeps the median per pair (at least two exchanges) in Redis and sends webhook alerts when a price crosses a threshold. Redis is the only store, no SQL database. Frontend: [CryptoPulse_Frontend](https://github.com/Tolemak/CryptoPulse_Frontend).
 
+**Live demo: [crypto-pulse.tolemak.pl](https://crypto-pulse.tolemak.pl/)**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Tolemak/CryptoPulse_Frontend/main/docs/board-dark-en.webp">
+  <img alt="CryptoPulse board with cryptocurrency prices" src="https://raw.githubusercontent.com/Tolemak/CryptoPulse_Frontend/main/docs/board-light-en.webp">
+</picture>
+
+What the code shows:
+
+- **Median price:** a price is saved only when at least two exchanges quote the pair.
+- **Rate limits:** 60 API requests per minute and 10 new alerts per hour for one visitor; calls to the exchanges have their own limits.
+- **Alerts with retries:** a webhook is tried up to 3 times. If it still fails, later polls try again while the price stays past the threshold.
+- **Protected webhooks:** requests to private network addresses are blocked and redirects are not followed.
+
 ## Running
 
 ```bash
@@ -16,8 +30,6 @@ docker compose exec web-server php bin/console app:poll-prices
 ```
 
 API on `http://localhost:40057`. Without Docker: PHP 8.6, Composer, local Redis 8.12, then `composer install` and `php -S 127.0.0.1:8000 -t public`.
-
-Production image: after the checks pass on `master`, CI builds the whole runtime in `container/Dockerfile.app` (Composer `vendor`, Apache on port 8080 as a non-root user), pushes it as `ghcr.io/tolemak/cryptopulse-app:<commit sha>` (and `:latest`) and attaches a signed build provenance attestation. The server pulls the image and verifies the attestation itself; CI never connects to it.
 
 Prices are refreshed by cron, not by the app:
 
@@ -37,6 +49,10 @@ POST   /api/alerts              {pair, condition: above|below, threshold, webhoo
 GET    /api/alerts/{id}
 DELETE /api/alerts/{id}
 ```
+
+## Production image
+
+After the checks pass on `master`, CI builds the whole runtime in `container/Dockerfile.app` (Composer `vendor`, Apache on port 8080 as a non-root user), pushes it as `ghcr.io/tolemak/cryptopulse-app:<commit sha>` (and `:latest`) and attaches a signed build provenance attestation. The server pulls the image and verifies the attestation itself; CI never connects to it.
 
 ## Tests
 
