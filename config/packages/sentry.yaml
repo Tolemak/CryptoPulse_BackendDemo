@@ -2,7 +2,21 @@ when@prod:
     sentry:
         dsn: '%env(default::SENTRY_DSN)%'
         options:
-            send_default_pii: false
+            data_collection:
+                user_info: false
+                cookies:
+                    mode: 'off'
+                http_headers:
+                    request:
+                        mode: denyList
+                        terms: ['x-forwarded-for', 'x-real-ip', 'cf-connecting-ip']
+                http_bodies: [incomingRequest]
+                stack_frame_variables: false
+                gen_ai:
+                    inputs: false
+                    outputs: false
+                database_query_data: false
+                queues: false
             ignore_exceptions:
                 - Symfony\Component\HttpKernel\Exception\NotFoundHttpException
                 - Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException

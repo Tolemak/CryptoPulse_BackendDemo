@@ -9,7 +9,7 @@
         "ext-iconv": "*",
         "nelmio/cors-bundle": "^2.6",
         "predis/predis": "^3.7",
-        "sentry/sentry-symfony": "^5.13",
+        "sentry/sentry-symfony": "^6.0",
         "symfony/console": "8.2.*",
         "symfony/dotenv": "8.2.*",
         "symfony/flex": "^2",
