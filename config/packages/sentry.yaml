@@ -10,7 +10,7 @@ when@prod:
                     request:
                         mode: denyList
                         terms: ['x-forwarded-for', 'x-real-ip', 'cf-connecting-ip']
-                http_bodies: [incomingRequest]
+                http_bodies: []
                 stack_frame_variables: false
                 gen_ai:
                     inputs: false
