@@ -6,9 +6,6 @@ use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Console\Tester\CommandTester;
 
-/**
- * An alert request carries the webhook URL of a visitor, which often holds a secret token.
- */
 final class SentryConfigurationTest extends KernelTestCase
 {
     public function testRequestBodiesStayOutOfErrorReports(): void
