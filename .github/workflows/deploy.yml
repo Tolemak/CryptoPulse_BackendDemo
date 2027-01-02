@@ -16,6 +16,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  IMAGE: ghcr.io/tolemak/cryptopulse-app
+
 jobs:
   ci:
     uses: Tolemak/.github/.github/workflows/php-ci.yml@4d00466887a8b43aeb34f1cf54f3ccf394132d35 # v2.1.0
@@ -36,6 +39,15 @@ jobs:
 
   image:
     needs: [ci, quality-gate]
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and smoke test the image
+        run: bash container/build.sh "$IMAGE"
+
+  publish:
+    needs: [ci, quality-gate]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -43,20 +55,10 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    env:
-      IMAGE: ghcr.io/tolemak/cryptopulse-app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build the PHP base
-        run: docker build --target base -t cryptopulse-base container/php
-      - name: Build the runtime image
-        run: >
-          docker build --provenance=false -f container/Dockerfile.app
-          --label org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          --label org.opencontainers.image.revision=${{ github.sha }}
-          -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" .
-      - name: Smoke test the image
-        run: bash container/smoke.sh "$IMAGE:${{ github.sha }}"
+      - name: Build and smoke test the image
+        run: bash container/build.sh "$IMAGE"
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Push
